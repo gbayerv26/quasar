@@ -253,10 +253,12 @@ pub fn set_cpu_sets(pid: u32, name: &str, cpu_set_ids: &[u32]) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::process::CommandExt;
 
     fn spawn_child() -> std::process::Child {
         // A real, short-lived, user-owned process to exercise mutators against.
         std::process::Command::new("cmd.exe")
+            .creation_flags(NORMAL_PRIORITY_CLASS.0)
             .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
             .spawn()
             .expect("spawn cmd.exe")

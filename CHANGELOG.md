@@ -2,6 +2,14 @@
 
 All notable changes to **Quasar** are documented here.
 
+## [1.1.0] — A lighter tray and adaptive CPU and memory controls
+
+- **Tray mode** now destroys the WebView2 window and recreates it on demand. In a [controlled tray comparison](docs/V1_1_ENGINEERING.md#tray-measurements), median private commit for the process tree fell from 445.98 MiB to 10.56 MiB on one Windows 11 PC.
+- **Taskbar minimize** suspends rendering and routine UI broadcasts. When activity subsides, the native governor can extend its sampling interval to at least 2.5 seconds.
+- **WebGL2** updates plasma and three levels of bloom at about 15 Hz in a steady view. A separate pass keeps the ring and process markers sharp at a target of 30 FPS on AC power or 60 FPS during interaction.
+- **SmartTrim** ranks candidates using working-set stability and fault history. A proportional–integral controller adjusts the budget up to four candidates per sample and can suspend selection after repeated fault spikes.
+- **ProBalance** adapts the CPU threshold to DPC and interrupt activity. On supported hybrid CPUs it can steer persistent background loads toward efficiency cores and release that preference on focus.
+
 ## [1.0.0] — Initial Public Release
 
 ### Orbital Singularity Cockpit & Visualization Engine

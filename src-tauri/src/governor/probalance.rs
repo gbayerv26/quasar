@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::governor::ledger::{DecisionLedger, UndoAction};
 use crate::sys::process_ctl::{
-    query_eco_mode, query_io_priority, query_memory_priority, query_priority, set_eco_qos,
-    set_io_priority, set_memory_priority, set_priority, PinnedProcess,
+    query_eco_mode, query_io_priority, query_memory_priority, query_priority, set_cpu_sets,
+    set_eco_qos, set_io_priority, set_memory_priority, set_priority, PinnedProcess,
 };
 use crate::sys::types::{ArbiterConfig, LedgerEntry, ProcessEntry, TelemetrySnapshot};
 
@@ -36,6 +36,7 @@ impl Pressure {
 struct History {
     name: String,
     cpu: Pressure,
+    cpu_active_ticks: u8,
     io: Pressure,
     browser_ticks: u8,
 }
@@ -46,6 +47,7 @@ enum Field {
     Io,
     Eco,
     Memory,
+    CpuSet,
 }
 
 type Key = (u32, Field);
@@ -59,6 +61,10 @@ struct Request {
 #[derive(Default)]
 struct Policy {
     history: HashMap<u32, History>,
+    /// Online DPC-latency EWMA for adaptive foreground slack protection.
+    dpc_ewma: f32,
+    /// True when the host CPU is hybrid and has non-empty E-core CPU Set IDs.
+    has_e_cores: bool,
 }
 
 impl Policy {
@@ -100,6 +106,16 @@ impl Policy {
         if call_active {
             cpu_threshold = (cpu_threshold - 5.0).max(5.0);
             system = (system - 5.0).max(15.0);
+        }
+        // Online DPC-latency EWMA: tighten restraint threshold smoothly when kernel DPC latency spikes.
+        self.dpc_ewma = if self.dpc_ewma == 0.0 {
+            snap.total_dpc_pct
+        } else {
+            self.dpc_ewma * 0.75 + snap.total_dpc_pct * 0.25
+        };
+        if self.dpc_ewma > 1.5 {
+            let tighten = ((self.dpc_ewma - 1.5) * 1.5).clamp(0.0, 5.0);
+            cpu_threshold = (cpu_threshold - tighten).max(5.0);
         }
         let alive: HashSet<_> = snap.processes.iter().map(|p| p.pid).collect();
         self.history.retain(|pid, _| alive.contains(pid));
@@ -144,6 +160,7 @@ impl Policy {
                 p.cpu_pct < cpu_threshold * 0.5,
                 !cfg.probalance_enabled || snap.total_cpu_pct < (system - 15.0).max(0.0),
             ) {
+                h.cpu_active_ticks = h.cpu_active_ticks.saturating_add(1);
                 request(
                     Field::Priority,
                     "BelowNormal",
@@ -163,6 +180,17 @@ impl Policy {
                         "Sustained background CPU under system load",
                     );
                 }
+                // Multi-primitive isolation: steer persistently saturated hogs to E-cores on hybrid silicon
+                // unless a user process rule owns this process.
+                if self.has_e_cores && h.cpu_active_ticks >= 3 && p.matched_rule_id.is_none() {
+                    request(
+                        Field::CpuSet,
+                        "e_cores",
+                        "Persistent background saturation steered to E-cores",
+                    );
+                }
+            } else {
+                h.cpu_active_ticks = 0;
             }
             let io = p.io_read_kb_s + p.io_write_kb_s;
             if h.io.update(
@@ -227,6 +255,7 @@ impl Field {
             Self::Io => query_io_priority(&process.0),
             Self::Eco => query_eco_mode(&process.0).map(str::to_owned),
             Self::Memory => query_memory_priority(&process.0).map(|v| v.to_string()),
+            Self::CpuSet => Some("default".to_string()),
         }
     }
 
@@ -241,11 +270,12 @@ impl Field {
             (Self::Io, "Low") => matches!(original, "Normal" | "High"),
             (Self::Memory, "2") => matches!(original, "3" | "4" | "5"),
             (Self::Eco, "on") => matches!(original, "off" | "auto"),
+            (Self::CpuSet, "e_cores") => original == "default",
             _ => false,
         }
     }
 
-    fn set(self, pid: u32, name: &str, value: &str) -> Result<String, String> {
+    fn set(self, pid: u32, name: &str, value: &str, e_cores: &[u32]) -> Result<String, String> {
         match self {
             Self::Priority => set_priority(pid, name, value),
             Self::Io => set_io_priority(pid, name, value),
@@ -255,6 +285,13 @@ impl Field {
                 name,
                 value.parse().map_err(|_| "Invalid memory priority")?,
             ),
+            Self::CpuSet => {
+                if value == "e_cores" && !e_cores.is_empty() {
+                    set_cpu_sets(pid, name, e_cores)
+                } else {
+                    set_cpu_sets(pid, name, &[])
+                }
+            }
         }
     }
 
@@ -264,6 +301,7 @@ impl Field {
             Self::Io => "NtSetInformationProcess(ProcessIoPriority)",
             Self::Eco => "SetProcessInformation(ProcessPowerThrottling)",
             Self::Memory => "SetProcessInformation(ProcessMemoryPriority)",
+            Self::CpuSet => "SetProcessDefaultCpuSets",
         }
     }
 }
@@ -281,6 +319,7 @@ pub struct ProBalanceGovernor {
     policy: Policy,
     applied: HashMap<Key, Applied>,
     retry_after: HashMap<Key, u64>,
+    e_core_cpu_sets: Vec<u32>,
 }
 
 impl ProBalanceGovernor {
@@ -288,8 +327,13 @@ impl ProBalanceGovernor {
         Self::default()
     }
 
+    pub fn set_e_core_sets(&mut self, ids: Vec<u32>) {
+        self.policy.has_e_cores = !ids.is_empty();
+        self.e_core_cpu_sets = ids;
+    }
+
     pub fn is_restrained(&self, pid: u32) -> bool {
-        [Field::Priority, Field::Io, Field::Eco, Field::Memory]
+        [Field::Priority, Field::Io, Field::Eco, Field::Memory, Field::CpuSet]
             .iter()
             .any(|field| {
                 self.applied
@@ -304,7 +348,7 @@ impl ProBalanceGovernor {
             .iter()
             .find(|((p, _), a)| *p == pid && a.entry_id == entry_id)
             .ok_or("This scheduling change has already been released")?;
-        let result = key.1.set(pid, &a.name, &a.original)?;
+        let result = key.1.set(pid, &a.name, &a.original, &self.e_core_cpu_sets)?;
         self.applied.remove(&key);
         self.retry_after.insert(
             key,
@@ -315,7 +359,7 @@ impl ProBalanceGovernor {
 
     fn release(&mut self, key: Key, ledger: &mut DecisionLedger, reason: &str) -> LedgerEntry {
         let a = &self.applied[&key];
-        let result = key.1.set(key.0, &a.name, &a.original);
+        let result = key.1.set(key.0, &a.name, &a.original, &self.e_core_cpu_sets);
         let ok = result.is_ok();
         let entry = ledger.push(
             "ProBalance",
@@ -394,7 +438,7 @@ impl ProBalanceGovernor {
                 if !field.should_change(&original, d.value) {
                     return Ok(None);
                 }
-                let detail = field.set(pid, name, d.value)?;
+                let detail = field.set(pid, name, d.value, &self.e_core_cpu_sets)?;
                 Ok(Some((process, original, detail)))
             })();
             match result {
@@ -756,5 +800,66 @@ mod tests {
         policy_off.evaluate(&high, &cfg_off, &excluded, "Interactive");
         let d_off = policy_off.evaluate(&high, &cfg_off, &excluded, "Interactive");
         assert!(d_off.contains_key(&(200, Field::Priority)));
+    }
+
+    #[test]
+    fn hybrid_e_core_escalation_fires_after_sustained_restraint_and_releases_on_focus() {
+        let mut policy = Policy {
+            has_e_cores: true,
+            ..Policy::default()
+        };
+        let cfg = default_config(); // cpu_thresh = 25, sys_load = 55
+        let excluded = HashSet::new();
+
+        let snap = make_snapshot(
+            75.0,
+            100,
+            vec![
+                make_proc(100, "code.exe", 10.0, true, false),
+                make_proc(200, "encoder.exe", 45.0, false, false),
+            ],
+        );
+
+        // Tick 1: pending hysteresis
+        assert!(policy.evaluate(&snap, &cfg, &excluded, "Interactive").is_empty());
+        // Tick 2 (cpu_active_ticks=1) & Tick 3 (cpu_active_ticks=2): Priority/Io/Eco only, no CpuSet yet
+        for _ in 0..2 {
+            let d = policy.evaluate(&snap, &cfg, &excluded, "Interactive");
+            assert!(d.contains_key(&(200, Field::Priority)));
+            assert!(!d.contains_key(&(200, Field::CpuSet)));
+        }
+        // Tick 4 (cpu_active_ticks=3): escalates to E-core CPU Set isolation!
+        let d4 = policy.evaluate(&snap, &cfg, &excluded, "Interactive");
+        assert_eq!(d4.get(&(200, Field::CpuSet)).map(|r| r.value), Some("e_cores"));
+
+        // Focusing PID 200 immediately drops E-core CPU Set steering!
+        let fg_snap = make_snapshot(
+            75.0,
+            200,
+            vec![make_proc(200, "encoder.exe", 45.0, true, false)],
+        );
+        assert!(policy.evaluate(&fg_snap, &cfg, &excluded, "Interactive").is_empty());
+    }
+
+    #[test]
+    fn dpc_ewma_tightens_cpu_restraint_threshold_under_kernel_pressure() {
+        let mut policy = Policy::default();
+        let cfg = default_config(); // cpu_thresh = 25.0, sys_load = 55.0
+        let excluded = HashSet::new();
+
+        // Background hog sits at 21.5% CPU (below 25% normal threshold) while DPC spikes to 5.0%
+        let mut snap = make_snapshot(
+            62.0,
+            100,
+            vec![
+                make_proc(100, "game.exe", 20.0, true, false),
+                make_proc(200, "updater.exe", 21.5, false, false),
+            ],
+        );
+        snap.total_dpc_pct = 5.0; // DPC EWMA > 1.5 -> tightens threshold from 25% down to 20%
+
+        assert!(policy.evaluate(&snap, &cfg, &excluded, "Interactive").is_empty());
+        let d2 = policy.evaluate(&snap, &cfg, &excluded, "Interactive");
+        assert!(d2.contains_key(&(200, Field::Priority)));
     }
 }

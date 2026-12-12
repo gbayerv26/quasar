@@ -26,6 +26,7 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, type 
 import * as THREE from "three";
 import type { LedgerEntry, ProcessEntry, TelemetryHistoryPoint, TelemetrySnapshot } from "../types/arbiter";
 import { clamp, cx, fmtMb, fmtPct } from "../lib/format";
+import { windowControls } from "../lib/tauri";
 
 export type SingularityMode = "fusion" | "gargantua" | "bulk";
 export type SingularityCameraPreset = "horizon" | "vortex" | "inside";
@@ -529,13 +530,6 @@ const GARGANTUA_SHADE_FRAG = /* glsl */ `
   const float PI = 3.14159265359;
   const float TAU = 6.28318530718;
 
-  /* ---------- Fast Hash for Pinpoint Native-Res Starfield ---------- */
-  float hash31(vec3 p) {
-    p = fract(p * 0.1031);
-    p += dot(p, p.yzx + 33.33);
-    return fract((p.x + p.y) * p.z);
-  }
-
   /* ---------- Physical Linear-HDR Blackbody × Quasar Accent Palette ---------- */
   vec3 blackbodyLinear(float tempNorm, vec3 accent) {
     // True linear HDR emission values — AgX + Dual-Kawase Bloom roll high values into creamy white-gold!
@@ -626,63 +620,18 @@ const GARGANTUA_SHADE_FRAG = /* glsl */ `
     return vec4(col * intensity * density, clamp(density * 0.86, 0.0, 0.97));
   }
 
-  /* ---------- Crisp Native-Res Gravitationally-Lensed Deep-Space Backdrop (Linear HDR) ---------- */
-  vec3 sampleCosmicBackdrop(vec3 rd) {
-    vec3 voidBase = mix(vec3(0.012, 0.020, 0.048), vec3(0.0022, 0.0034, 0.0085), uIsDark);
-    float galBand = exp(-pow(abs(rd.y * 0.80 + rd.x * 0.28), 1.8) * 3.8);
-    vec2 nebUv = vec2(atan(rd.z, rd.x) / TAU + 0.5, rd.y * 0.5 + 0.5);
-    vec4 nebSample = texture(uNoiseTex, nebUv * vec2(2.0, 1.5));
-    vec3 nebCol = mix(uAccent * 0.055, vec3(0.065, 0.028, 0.105), nebSample.r);
-    vec3 bg = voidBase + nebCol * galBand * (0.40 + 0.75 * nebSample.g) * mix(1.35, 0.90, uIsDark);
-
-    // Two-layer native-resolution starfield with realistic spectral star tints
-    vec3 scA = floor(rd * 176.0);
-    vec3 sfA = fract(rd * 176.0) - 0.5;
-    float hA = hash31(scA);
-    if (hA > 0.974) {
-      float d = length(sfA);
-      float bright = smoothstep(0.24, 0.015, d) * ((hA - 0.974) / 0.026);
-      vec3 sTint = mix(vec3(0.68, 0.84, 1.15), vec3(1.15, 0.90, 0.65), fract(hA * 73.1));
-      bg += sTint * bright * bright * (1.35 + 0.28 * sin(uTime * 1.4 + hA * 90.0));
-    }
-
-    vec3 scB = floor(rd * 86.0 + 19.3);
-    vec3 sfB = fract(rd * 86.0 + 19.3) - 0.5;
-    float hB = hash31(scB);
-    if (hB > 0.987) {
-      float d = length(sfB);
-      float bright = smoothstep(0.20, 0.01, d) * ((hB - 0.987) / 0.013);
-      vec3 sTint = mix(uAccent * 0.75 + vec3(0.5), vec3(1.1, 1.02, 0.92), 0.65);
-      bg += sTint * bright * bright * 2.15;
-    }
-
-    return bg;
-  }
-
   void main() {
     vec2 ndc = vUv * 2.0 - 1.0;
 
-    // 3 direct cache reads — ZERO raymarch iterations!
+    // 3 direct cache reads — ZERO raymarch iterations! (Decoupled 0.68x plasma pass @ 15 Hz idle)
     vec4 d1 = texture(uGeoDisk1, vUv);
     vec4 d2 = texture(uGeoDisk2, vUv);
-    vec4 lens = texture(uGeoLens, vUv);
 
-    // Exact machine-precision analytical impact parameter b at 100% native high-DPI!
-    // Guarantees a velvety, zero-pixelation Event Horizon & Einstein ring EVEN while dragging or zooming!
     vec2 viewXY = vec2(ndc.x * uAspect * uTanHalfFov, ndc.y * uTanHalfFov);
     float tanA2 = dot(viewXY, viewXY);
     float bNative = uCamRadius * sqrt(tanA2 / (1.0 + tanA2));
-    float fwNative = max(fwidth(bNative), 0.0022);
+    float fwNative = max(fwidth(bNative), 0.004);
     float escapeFrac = smoothstep(2.586 - fwNative * 1.2, 2.610 + fwNative * 1.2, bNative);
-
-    float db = bNative - 2.602;
-    float nativePhoton = exp(-abs(db) * (db < 0.0 ? 26.0 : 12.0)) * 1.02;
-    float photonBase = mix(nativePhoton, max(nativePhoton * 0.78, max(0.0, lens.y)), 0.30);
-
-    float bgPhi = lens.z - uCamTheta;
-    float bgY = clamp(lens.w, -1.0, 1.0);
-    float bgHoriz = sqrt(max(0.0, 1.0 - bgY * bgY));
-    vec3 lensedDir = vec3(bgHoriz * cos(bgPhi), bgY, bgHoriz * sin(bgPhi));
 
     vec3 bhCol = vec3(0.0);
     float transmittance = 1.0;
@@ -709,25 +658,6 @@ const GARGANTUA_SHADE_FRAG = /* glsl */ `
       bhCol += volCol * d2.w * (0.48 + uEnergy * 0.34) * transmittance;
     }
 
-    // Crisp gravitationally lensed stars behind escaped rays (silky anti-aliased at horizon rim!)
-    if (escapeFrac > 0.005 && transmittance > 0.02) {
-      bhCol += sampleCosmicBackdrop(lensedDir) * transmittance * escapeFrac;
-    }
-
-    // Delicate HDR Einstein Photon Ring — blooms organically via Dual-Kawase instead of clipping hard!
-    if (photonBase > 0.001) {
-      float screenAz = atan(ndc.y, ndc.x * uAspect);
-      float dpcWave = 1.0 + uDpcShimmer * (
-        0.42 * sin(screenAz * 14.0 - uTime * 6.5) +
-        0.28 * cos(screenAz * 23.0 + uTime * 10.0)
-      );
-      vec3 photonWarm = vec3(2.35, 1.42, 0.58);
-      vec3 photonIon  = mix(vec3(1.55, 1.85, 2.45), uAccent * 2.25, 0.52);
-      vec3 photonCol  = mix(photonWarm, photonIon, clamp(uDpcShimmer * 0.55 + 0.10, 0.0, 0.78));
-      float ringBoost = photonBase * max(0.38, dpcWave) * (0.78 + uEnergy * 0.36);
-      bhCol += photonCol * ringBoost * mix(0.18, 0.65 + 0.35 * transmittance, escapeFrac);
-    }
-
     // Subtle Quasar Relativistic Polar Axis Sheen
     vec2 pScreen = ndc * vec2(uAspect, 1.0);
     float screenR = length(pScreen);
@@ -740,29 +670,8 @@ const GARGANTUA_SHADE_FRAG = /* glsl */ `
       bhCol += jetCol * axisCollim * axisFade * jetPulse * (0.09 + uEnergy * 0.20) * transmittance * escapeFrac;
     }
 
-    // Analytical expanding Gravitational Lensing Shockwave Caustic Ring (HDR -> blooms cleanly!)
-    if (uShockwave > 0.001 && uShockwave < 0.999) {
-      float waveR = horizonScreenR * 1.02 + uShockwave * 1.38;
-      float dW = abs(screenR - waveR);
-      float waveProfile = exp(-dW * dW * 280.0) * sin(uShockwave * PI) * (1.0 - uShockwave * 0.65);
-      vec3 causticCol = mix(uAccent * 2.40, vec3(1.85, 2.05, 2.45), 0.42);
-      bhCol += causticCol * waveProfile * 1.15;
-    }
-
-    // Blend smoothly toward Cosmic Void only in pure "bulk" mode
-    vec3 finalHdr = bhCol;
-    if (uBhStrength < 0.995) {
-      vec3 rawDir = normalize(vec3(pScreen.x * uTanHalfFov, pScreen.y * uTanHalfFov, -1.0));
-      float cT = cos(-uCamTheta);
-      float sT = sin(-uCamTheta);
-      vec3 rotDir = vec3(rawDir.x * cT + rawDir.z * sT, rawDir.y, -rawDir.x * sT + rawDir.z * cT);
-      vec3 bulkVoid = sampleCosmicBackdrop(rotDir);
-      float centerGlow = exp(-dot(pScreen, pScreen) * 2.4);
-      bulkVoid += uAccent * centerGlow * 0.12;
-      finalHdr = mix(bulkVoid, bhCol, uBhStrength);
-    }
-
-    fragColor = vec4(max(finalHdr, vec3(0.0)), 1.0);
+    // Store smooth HDR plasma RGB + disk transmittance in Alpha for native-DPI composite pass!
+    fragColor = vec4(max(bhCol * uBhStrength, vec3(0.0)), mix(1.0, transmittance, uBhStrength));
   }
 `;
 
@@ -849,16 +758,63 @@ const KAWASE_UP_FRAG = /* glsl */ `
 
 const COMPOSITE_AGX_FRAG = /* glsl */ `
   precision highp float;
-  uniform sampler2D uHdr;
+  uniform sampler2D uPlasma;
   uniform sampler2D uBloom;
   uniform sampler2D uBloomWide;
+  uniform sampler2D uGeoLens;
+  uniform sampler2D uNoiseTex;
+  uniform float uCamTheta;
   uniform float uCamRadius;
   uniform float uAspect;
   uniform float uTanHalfFov;
+  uniform float uTime;
+  uniform vec3 uAccent;
   uniform float uIsDark;
+  uniform float uEnergy;
+  uniform float uDpcShimmer;
   uniform float uBhStrength;
+  uniform float uShockwave;
   in vec2 vUv;
   out vec4 fragColor;
+
+  const float PI = 3.14159265359;
+  const float TAU = 6.28318530718;
+
+  float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  vec3 sampleCosmicBackdrop(vec3 rd) {
+    vec3 voidBase = mix(vec3(0.012, 0.020, 0.048), vec3(0.0022, 0.0034, 0.0085), uIsDark);
+    float galBand = exp(-pow(abs(rd.y * 0.80 + rd.x * 0.28), 1.8) * 3.8);
+    vec2 nebUv = vec2(atan(rd.z, rd.x) / TAU + 0.5, rd.y * 0.5 + 0.5);
+    vec4 nebSample = texture(uNoiseTex, nebUv * vec2(2.0, 1.5));
+    vec3 nebCol = mix(uAccent * 0.055, vec3(0.065, 0.028, 0.105), nebSample.r);
+    vec3 bg = voidBase + nebCol * galBand * (0.40 + 0.75 * nebSample.g) * mix(1.35, 0.90, uIsDark);
+
+    vec3 scA = floor(rd * 176.0);
+    vec3 sfA = fract(rd * 176.0) - 0.5;
+    float hA = hash31(scA);
+    if (hA > 0.974) {
+      float d = length(sfA);
+      float bright = smoothstep(0.24, 0.015, d) * ((hA - 0.974) / 0.026);
+      vec3 sTint = mix(vec3(0.68, 0.84, 1.15), vec3(1.15, 0.90, 0.65), fract(hA * 73.1));
+      bg += sTint * bright * bright * (1.35 + 0.28 * sin(uTime * 1.4 + hA * 90.0));
+    }
+
+    vec3 scB = floor(rd * 86.0 + 19.3);
+    vec3 sfB = fract(rd * 86.0 + 19.3) - 0.5;
+    float hB = hash31(scB);
+    if (hB > 0.987) {
+      float d = length(sfB);
+      float bright = smoothstep(0.20, 0.01, d) * ((hB - 0.987) / 0.013);
+      vec3 sTint = mix(uAccent * 0.75 + vec3(0.5), vec3(1.1, 1.02, 0.92), 0.65);
+      bg += sTint * bright * bright * 2.15;
+    }
+    return bg;
+  }
 
   // Troy Sobotka's Cinema AgX Display Transform (smooth creamy highlight rolloff, zero neon clipping!)
   const mat3 AGX_INS_MAT = mat3(
@@ -895,10 +851,66 @@ const COMPOSITE_AGX_FRAG = /* glsl */ `
 
   void main() {
     vec2 ndc = vUv * 2.0 - 1.0;
-    vec3 hdr = texture(uHdr, vUv).rgb;
-    vec3 bloom = texture(uBloom, vUv).rgb;
 
-    // Whisper-subtle IMAX horizontal anamorphic lens streak from 1/16-res wide bloom level
+    // Decoupled smooth HDR plasma + transmittance (updated at 15 Hz idle -> ~17x less GPU bandwidth!)
+    vec4 plasma = texture(uPlasma, vUv);
+    vec3 hdr = plasma.rgb;
+    float transmittance = clamp(plasma.a, 0.0, 1.0);
+
+    // 100% Native High-DPI Analytical Event Horizon & Einstein Photon Ring (always velvety smooth!)
+    vec2 vxy = vec2(ndc.x * uAspect * uTanHalfFov, ndc.y * uTanHalfFov);
+    float t2 = dot(vxy, vxy);
+    float bNative = uCamRadius * sqrt(t2 / (1.0 + t2));
+    float fwNative = max(fwidth(bNative), 0.0022);
+    float escapeFrac = smoothstep(2.586 - fwNative * 1.2, 2.610 + fwNative * 1.2, bNative);
+
+    // Crisp native-DPI gravitationally lensed starfield behind escaped rays
+    float bgWeight = mix(1.0, escapeFrac, uBhStrength);
+    if (bgWeight > 0.005 && transmittance > 0.02) {
+      vec4 lens = texture(uGeoLens, vUv);
+      float bgPhi = lens.z - uCamTheta;
+      float bgY = clamp(lens.w, -1.0, 1.0);
+      float bgHoriz = sqrt(max(0.0, 1.0 - bgY * bgY));
+      vec3 lensedDir = vec3(bgHoriz * cos(bgPhi), bgY, bgHoriz * sin(bgPhi));
+      hdr += sampleCosmicBackdrop(lensedDir) * transmittance * bgWeight;
+    }
+
+    // Native-DPI Razor Einstein Photon Ring + DPC Shimmer Wave
+    float db = bNative - 2.602;
+    float nativePhoton = exp(-abs(db) * (db < 0.0 ? 26.0 : 12.0)) * 1.05 * uBhStrength;
+    if (nativePhoton > 0.002) {
+      float screenAz = atan(ndc.y, ndc.x * uAspect);
+      float dpcWave = 1.0 + uDpcShimmer * (
+        0.42 * sin(screenAz * 14.0 - uTime * 6.5) +
+        0.28 * cos(screenAz * 23.0 + uTime * 10.0)
+      );
+      vec3 photonWarm = vec3(2.35, 1.42, 0.58);
+      vec3 photonIon  = mix(vec3(1.55, 1.85, 2.45), uAccent * 2.25, 0.52);
+      vec3 photonCol  = mix(photonWarm, photonIon, clamp(uDpcShimmer * 0.55 + 0.10, 0.0, 0.78));
+      float ringBoost = nativePhoton * max(0.38, dpcWave) * (0.80 + uEnergy * 0.36);
+      hdr += photonCol * ringBoost * mix(0.18, 0.65 + 0.35 * transmittance, escapeFrac);
+    }
+
+    // Native-DPI Expanding Gravitational Lensing Shockwave Caustic Ring
+    vec2 pScreen = ndc * vec2(uAspect, 1.0);
+    float screenR = length(pScreen);
+    float horizonScreenR = 2.598 / max(uCamRadius * uTanHalfFov, 0.25);
+    if (uShockwave > 0.001 && uShockwave < 0.999) {
+      float waveR = horizonScreenR * 1.02 + uShockwave * 1.38;
+      float dW = abs(screenR - waveR);
+      float waveProfile = exp(-dW * dW * 280.0) * sin(uShockwave * PI) * (1.0 - uShockwave * 0.65);
+      vec3 causticCol = mix(uAccent * 2.40, vec3(1.85, 2.05, 2.45), 0.42);
+      hdr += causticCol * waveProfile * 1.15;
+    }
+
+    // Subtle ember center in pure 5D Bulk mode
+    if (uBhStrength < 0.995) {
+      float centerGlow = exp(-dot(pScreen, pScreen) * 2.4);
+      hdr += uAccent * centerGlow * 0.12 * (1.0 - uBhStrength);
+    }
+
+    // Shadow-preserving 3-level Dual-Kawase bloom + whisper-subtle IMAX horizontal anamorphic streak
+    vec3 bloom = texture(uBloom, vUv).rgb;
     vec3 anamorphic = (
       texture(uBloomWide, vUv + vec2(-0.075, 0.0)).rgb +
       texture(uBloomWide, vUv + vec2(-0.032, 0.0)).rgb * 1.4 +
@@ -906,26 +918,19 @@ const COMPOSITE_AGX_FRAG = /* glsl */ `
       texture(uBloomWide, vUv + vec2( 0.075, 0.0)).rgb
     ) * (0.028 / 4.8) * vec3(0.84, 0.94, 1.24);
 
-    // Analytical shadow-preserving bloom mask at 100% native resolution (never pixelates while dragging!)
-    vec2 vxy = vec2(ndc.x * uAspect * uTanHalfFov, ndc.y * uTanHalfFov);
-    float t2 = dot(vxy, vxy);
-    float bNative = uCamRadius * sqrt(t2 / (1.0 + t2));
     float shadowMask = mix(1.0, mix(0.03, 1.0, smoothstep(2.44, 2.76, bNative)), uBhStrength);
-
-    vec3 col = hdr + (bloom * 0.28 + anamorphic) * shadowMask;
+    vec3 col = hdr + (bloom * 0.30 + anamorphic) * shadowMask;
 
     // Subtle cinematic edge vignette for crisp HUD legibility
     float vig = 1.0 - smoothstep(0.56, 1.52, length(ndc * vec2(0.88, 0.96)));
     col *= mix(0.76, 1.0, vig);
 
-    // Cinema AgX Filmic Tone Mapping (agxContrast already outputs display-encoded sRGB — NO double-gamma!)
+    // Cinema AgX Punchy Filmic Tone Mapping (no double-gamma) + IGN 1/255 dither
     vec3 mapped = applyAgX(col * mix(1.18, 1.08, uIsDark));
-    // AgX "Punchy" cinema look: deep velvety obsidian blacks + rich molten gold/copper saturation
     mapped = pow(max(mapped, vec3(0.0)), vec3(1.18));
     float lumaM = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
     mapped = clamp(mix(vec3(lumaM), mapped, 1.18), 0.0, 1.0);
 
-    // Interleaved Gradient Noise 1/255 dither eliminates 8-bit dark-space banding completely
     float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     mapped = clamp(mapped + (ign - 0.5) / 255.0, 0.0, 1.0);
 
@@ -1288,7 +1293,7 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       stencilBuffer: false,
     });
 
-    const hdrTarget = new THREE.WebGLRenderTarget(1, 1, {
+    const plasmaTarget = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
@@ -1297,8 +1302,8 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       stencilBuffer: false,
     });
 
-    // 4-level Dual-Kawase Bloom pyramid (starts at 1/4 res -> 1/8 -> 1/16 -> 1/32, ~0.2ms total GPU!)
-    const bloomTargets = Array.from({ length: 4 }, () =>
+    // 3-level Dual-Kawase Bloom pyramid from decoupled plasmaTarget (1/2 -> 1/4 -> 1/8, updated @ 15 Hz idle!)
+    const bloomTargets = Array.from({ length: 3 }, () =>
       new THREE.WebGLRenderTarget(1, 1, {
         type: THREE.HalfFloatType,
         format: THREE.RGBAFormat,
@@ -1322,7 +1327,7 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
         uCamForward0: { value: camForward0.clone() },
         uTanHalfFov: { value: Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5) },
         uAspect: { value: 16 / 9 },
-        uInvRes: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+        uInvRes: { value: new THREE.Vector2(1 / 640, 1 / 384) },
         uSsaa: { value: 1.0 },
       },
     });
@@ -1357,10 +1362,10 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
         uShockwave: { value: 0.0 },
       },
     });
-    const shadeMesh = new THREE.Mesh(gargantuaGeo, shadeMat);
-    shadeMesh.frustumCulled = false;
-    shadeMesh.renderOrder = 0;
-    scene.add(shadeMesh);
+    const plasmaQuad = new THREE.Mesh(gargantuaGeo, shadeMat);
+    plasmaQuad.frustumCulled = false;
+    const plasmaScene = new THREE.Scene();
+    plasmaScene.add(plasmaQuad);
 
     // Lightweight Dual-Kawase post-process scenes (shared 2x2 fullscreen quad!)
     const prefilterMat = new THREE.RawShaderMaterial({
@@ -1370,7 +1375,7 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       depthTest: false,
       depthWrite: false,
       uniforms: {
-        uSrc: { value: hdrTarget.texture },
+        uSrc: { value: plasmaTarget.texture },
         uHalfTexel: { value: new THREE.Vector2(0.5 / 320, 0.5 / 180) },
         uCamRadius: { value: camCur.radius },
         uAspect: { value: 16 / 9 },
@@ -1397,9 +1402,9 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       transparent: true,
       blending: THREE.AdditiveBlending,
       uniforms: {
-        uSrc: { value: bloomTargets[3].texture },
-        uHalfTexel: { value: new THREE.Vector2(0.5 / 80, 0.5 / 45) },
-        uWeight: { value: 0.54 },
+        uSrc: { value: bloomTargets[2].texture },
+        uHalfTexel: { value: new THREE.Vector2(0.5 / 120, 0.5 / 72) },
+        uWeight: { value: 0.58 },
       },
     });
     const compositeMat = new THREE.RawShaderMaterial({
@@ -1409,17 +1414,30 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       depthTest: false,
       depthWrite: false,
       uniforms: {
-        uHdr: { value: hdrTarget.texture },
+        uPlasma: { value: plasmaTarget.texture },
         uBloom: { value: bloomTargets[0].texture },
         uBloomWide: { value: bloomTargets[2].texture },
+        uGeoLens: { value: geoCache.textures[2] },
+        uNoiseTex: { value: noiseTex },
+        uCamTheta: { value: camCur.theta },
         uCamRadius: { value: camCur.radius },
         uAspect: { value: 16 / 9 },
         uTanHalfFov: { value: Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5) },
+        uTime: { value: 0 },
+        uAccent: { value: new THREE.Color(props.accentHex) },
         uIsDark: { value: props.isDark ? 1.0 : 0.0 },
+        uEnergy: { value: 0.25 },
+        uDpcShimmer: { value: 0.05 },
         uBhStrength: { value: props.mode === "bulk" ? 0.18 : 1.0 },
+        uShockwave: { value: 0.0 },
       },
     });
-    const postQuad = new THREE.Mesh(gargantuaGeo, compositeMat);
+    const compositeMesh = new THREE.Mesh(gargantuaGeo, compositeMat);
+    compositeMesh.frustumCulled = false;
+    compositeMesh.renderOrder = 0;
+    scene.add(compositeMesh);
+
+    const postQuad = new THREE.Mesh(gargantuaGeo, prefilterMat);
     postQuad.frustumCulled = false;
     const postScene = new THREE.Scene();
     postScene.add(postQuad);
@@ -2018,16 +2036,20 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
     let shockwaveProgress = 0.0;
     const SHOCKWAVE_DURATION = 1.4;
 
-    // Axisymmetric Geodesic Cache state — raymarches ONCE when (phi, radius, w, h) settles, 0 steps/frame otherwise!
-    let currentPixelRatio = Math.min(window.devicePixelRatio || 1, 2.0);
+    // Axisymmetric Geodesic Cache + Decoupled 15 Hz Plasma/Bloom state
+    let currentPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
     let canvasW = 1;
     let canvasH = 1;
+    let plasmaW = 1;
+    let plasmaH = 1;
     let cssH = 1;
     let bakedPhi = Number.NaN;
     let bakedRadius = Number.NaN;
     let bakedW = 0;
     let bakedH = 0;
     let bakedSsaa = false;
+    let lastPlasmaTs = 0;
+    let plasmaDirty = true;
     let lastHorizonR = -1;
     let lastHorizonOffY = 0;
     let lastHorizonVis = true;
@@ -2036,8 +2058,10 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       colAccent.set(props.accentHex);
       shadeMat.uniforms.uAccent.value.copy(colAccent);
       shadeMat.uniforms.uIsDark.value = props.isDark ? 1.0 : 0.0;
+      compositeMat.uniforms.uAccent.value.copy(colAccent);
       compositeMat.uniforms.uIsDark.value = props.isDark ? 1.0 : 0.0;
       bulkLineMat.uniforms.uIsDark.value = props.isDark ? 1.0 : 0.0;
+      plasmaDirty = true;
       dirtyFrame = true;
     };
 
@@ -2287,7 +2311,6 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
     let reducedMotion = motionMq.matches;
     let rafId = 0;
     let lastTs = 0;
-    let lastRenderTs = 0;
     let elapsed = 0;
     let isRunning = false;
 
@@ -2356,21 +2379,18 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       if (!isDragging && Math.abs(camTgt.radius - camCur.radius) < 2e-3) camCur.radius = camTgt.radius;
       applyCameraTransform();
 
-      // Re-bake axisymmetric geodesic cache ONLY when camera tilt (phi), zoom (radius), or viewport changes!
+      // Re-bake compact axisymmetric geodesic cache ONLY when camera tilt (phi), zoom (radius), or viewport changes!
       const settled = !isDragging && camCur.phi === camTgt.phi && camCur.radius === camTgt.radius;
       const geoDirty =
         Math.abs(camCur.phi - bakedPhi) > 1e-4 ||
         Math.abs(camCur.radius - bakedRadius) > 5e-4 ||
-        canvasW !== bakedW ||
-        canvasH !== bakedH;
+        plasmaW !== bakedW ||
+        plasmaH !== bakedH;
 
       if (geoDirty || (settled && !bakedSsaa)) {
         const useSsaa = settled;
-        const scale = useSsaa ? 1.0 : 0.82;
-        const bakeW = Math.max(1, Math.round(canvasW * scale));
-        const bakeH = Math.max(1, Math.round(canvasH * scale));
-        if (geoCache.width !== bakeW || geoCache.height !== bakeH) {
-          geoCache.setSize(bakeW, bakeH);
+        if (geoCache.width !== plasmaW || geoCache.height !== plasmaH) {
+          geoCache.setSize(plasmaW, plasmaH);
         }
         bakeMat.uniforms.uCamPos0.value.copy(camPos0);
         bakeMat.uniforms.uCamRight0.value.copy(camRight0);
@@ -2378,7 +2398,7 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
         bakeMat.uniforms.uCamForward0.value.copy(camForward0);
         bakeMat.uniforms.uAspect.value = canvasW / canvasH;
         bakeMat.uniforms.uTanHalfFov.value = Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5);
-        bakeMat.uniforms.uInvRes.value.set(1 / bakeW, 1 / bakeH);
+        bakeMat.uniforms.uInvRes.value.set(1 / plasmaW, 1 / plasmaH);
         bakeMat.uniforms.uSsaa.value = useSsaa ? 1.0 : 0.0;
 
         renderer.setRenderTarget(geoCache);
@@ -2387,9 +2407,10 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
 
         bakedPhi = camCur.phi;
         bakedRadius = camCur.radius;
-        bakedW = canvasW;
-        bakedH = canvasH;
+        bakedW = plasmaW;
+        bakedH = plasmaH;
         bakedSsaa = useSsaa;
+        plasmaDirty = true;
       }
 
       // Sync Event Horizon Reclamation Core geometry in CSS pixels (DPI-independent!)
@@ -2405,21 +2426,72 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
         setHorizonCore({ radiusPx: Math.round(innerR), offsetY: offY, visible: vis });
       }
 
-      // Update zero-loop Gargantua live HDR uniforms (runs at 100% native high-DPI resolution!)
+      const nowMs = performance.now();
+      const interactingNow = isDragging || nowMs - lastInteractTs < 450;
       const diskEnergy = clamp(smooth.cpu * 0.72 + smooth.clockNorm * 0.28, 0, 1);
-      shadeMat.uniforms.uCamTheta.value = camCur.theta;
-      shadeMat.uniforms.uCamRadius.value = camCur.radius;
-      shadeMat.uniforms.uTime.value = elapsed;
-      shadeMat.uniforms.uDiskSpeed.value = 0.20 + smooth.cpu * 0.44 + smooth.clockNorm * 0.14;
-      shadeMat.uniforms.uEnergy.value = diskEnergy;
-      shadeMat.uniforms.uDpcShimmer.value = smooth.dpc;
-      shadeMat.uniforms.uBhStrength.value = smooth.bhStrength;
-      shadeMat.uniforms.uShockwave.value = shockEased;
-      prefilterMat.uniforms.uCamRadius.value = camCur.radius;
-      compositeMat.uniforms.uCamRadius.value = camCur.radius;
-      compositeMat.uniforms.uBhStrength.value = smooth.bhStrength;
 
-      // Update 5D Tesseract Bulk uniforms & buffers
+      // Amulet-style decoupled shading rate: update slow-drifting HDR plasma + 3-level bloom at ~15 Hz idle
+      // (and immediately on drag/zoom/mode-crossfade), saving ~50% GPU passes with zero perceived stutter!
+      const modeTransitioning = Math.abs(smooth.bhStrength - tgtBh) > 0.01;
+      const shouldUpdatePlasma =
+        plasmaDirty || interactingNow || modeTransitioning || nowMs - lastPlasmaTs >= 66.0;
+
+      if (shouldUpdatePlasma) {
+        shadeMat.uniforms.uCamTheta.value = camCur.theta;
+        shadeMat.uniforms.uCamRadius.value = camCur.radius;
+        shadeMat.uniforms.uTime.value = elapsed;
+        shadeMat.uniforms.uDiskSpeed.value = 0.20 + smooth.cpu * 0.44 + smooth.clockNorm * 0.14;
+        shadeMat.uniforms.uEnergy.value = diskEnergy;
+        shadeMat.uniforms.uDpcShimmer.value = smooth.dpc;
+        shadeMat.uniforms.uBhStrength.value = smooth.bhStrength;
+        shadeMat.uniforms.uShockwave.value = shockEased;
+
+        renderer.setRenderTarget(plasmaTarget);
+        renderer.render(plasmaScene, camera);
+
+        // 3-Level Dual-Kawase Bloom Pyramid (tiny 1/2 -> 1/4 -> 1/8 of decoupled plasmaTarget)
+        postQuad.material = prefilterMat;
+        prefilterMat.uniforms.uCamRadius.value = camCur.radius;
+        prefilterMat.uniforms.uHalfTexel.value.set(0.5 / plasmaTarget.width, 0.5 / plasmaTarget.height);
+        renderer.setRenderTarget(bloomTargets[0]);
+        renderer.render(postScene, camera);
+
+        postQuad.material = downMat;
+        for (let i = 0; i < bloomTargets.length - 1; i++) {
+          const src = bloomTargets[i];
+          const dst = bloomTargets[i + 1];
+          downMat.uniforms.uSrc.value = src.texture;
+          downMat.uniforms.uHalfTexel.value.set(0.5 / src.width, 0.5 / src.height);
+          renderer.setRenderTarget(dst);
+          renderer.render(postScene, camera);
+        }
+
+        renderer.autoClear = false;
+        postQuad.material = upMat;
+        for (let i = bloomTargets.length - 1; i > 0; i--) {
+          const src = bloomTargets[i];
+          const dst = bloomTargets[i - 1];
+          upMat.uniforms.uSrc.value = src.texture;
+          upMat.uniforms.uHalfTexel.value.set(0.5 / src.width, 0.5 / src.height);
+          renderer.setRenderTarget(dst);
+          renderer.render(postScene, camera);
+        }
+        renderer.autoClear = true;
+        renderer.setRenderTarget(null);
+
+        lastPlasmaTs = nowMs;
+        plasmaDirty = false;
+      }
+
+      // Single Native High-DPI Pass directly to screen: Analytical Horizon + Photon Ring + Stars + AgX + 5D Bulk + Process Stars!
+      compositeMat.uniforms.uCamTheta.value = camCur.theta;
+      compositeMat.uniforms.uCamRadius.value = camCur.radius;
+      compositeMat.uniforms.uTime.value = elapsed;
+      compositeMat.uniforms.uEnergy.value = diskEnergy;
+      compositeMat.uniforms.uDpcShimmer.value = smooth.dpc;
+      compositeMat.uniforms.uBhStrength.value = smooth.bhStrength;
+      compositeMat.uniforms.uShockwave.value = shockEased;
+
       bulkLineMat.uniforms.uTime.value = elapsed;
       bulkLineMat.uniforms.uBulkOpacity.value = smooth.bulkOpacity;
       bulkLineMat.uniforms.uEnergy.value = clamp((smooth.cpu + smooth.ram + smooth.disk + smooth.net + smooth.gpuOrEpp) * 0.2, 0, 1);
@@ -2430,102 +2502,86 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       updateBulkLattice(elapsed);
       updateProcessSatellites(dt);
 
-      // 1. Render Linear-HDR Scene (Gargantua + 5D Bulk + Process Stars/Trails) at native high-DPI
-      renderer.setRenderTarget(hdrTarget);
       renderer.render(scene, camera);
-
-      // 2. Dual-Kawase 4-Level HDR Optical Bloom Pyramid (starts at 1/4 res -> ~0.2ms total GPU!)
-      postQuad.material = prefilterMat;
-      prefilterMat.uniforms.uHalfTexel.value.set(0.5 / hdrTarget.width, 0.5 / hdrTarget.height);
-      renderer.setRenderTarget(bloomTargets[0]);
-      renderer.render(postScene, camera);
-
-      postQuad.material = downMat;
-      for (let i = 0; i < bloomTargets.length - 1; i++) {
-        const src = bloomTargets[i];
-        const dst = bloomTargets[i + 1];
-        downMat.uniforms.uSrc.value = src.texture;
-        downMat.uniforms.uHalfTexel.value.set(0.5 / src.width, 0.5 / src.height);
-        renderer.setRenderTarget(dst);
-        renderer.render(postScene, camera);
-      }
-
-      // Additive multi-scale Dual-Kawase upsample back into bloomTargets[0]
-      renderer.autoClear = false;
-      postQuad.material = upMat;
-      for (let i = bloomTargets.length - 1; i > 0; i--) {
-        const src = bloomTargets[i];
-        const dst = bloomTargets[i - 1];
-        upMat.uniforms.uSrc.value = src.texture;
-        upMat.uniforms.uHalfTexel.value.set(0.5 / src.width, 0.5 / src.height);
-        renderer.setRenderTarget(dst);
-        renderer.render(postScene, camera);
-      }
-      renderer.autoClear = true;
-
-      // 3. Final Cinema Composite: Shadow-Preserving Bloom + Subtle Anamorphic Streak + AgX Tone Map
-      postQuad.material = compositeMat;
-      renderer.setRenderTarget(null);
-      renderer.render(postScene, camera);
     };
 
+    let timerId = 0;
+    let hostRenderActive = true;
+
     const stopLoop = () => {
+      if (timerId) {
+        window.clearTimeout(timerId);
+        timerId = 0;
+      }
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
       isRunning = false;
       lastTs = 0;
-      lastRenderTs = 0;
     };
 
     let lastInteractTs = 0;
 
+    const scheduleNext = (delayMs: number) => {
+      if (!isRunning || document.hidden || !hostRenderActive || props.paused || reducedMotion) return;
+      if (delayMs <= 4) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        // Coalesced sleep avoids waking Chromium's renderer at 144-240 Hz VSync only to skip frames!
+        timerId = window.setTimeout(() => {
+          timerId = 0;
+          if (isRunning && !document.hidden && hostRenderActive && !props.paused && !reducedMotion) {
+            rafId = requestAnimationFrame(tick);
+          }
+        }, Math.round(delayMs));
+      }
+    };
+
     const tick = (ts: number) => {
       rafId = 0;
-      if (document.hidden || props.paused || reducedMotion) {
+      if (document.hidden || !hostRenderActive || props.paused || reducedMotion) {
         isRunning = false;
         return;
       }
 
-      // Smooth cadence everywhere when visible (even unfocused on another monitor — geodesic cache makes 30 FPS ~1-3% GPU!)
       const interacting = isDragging || ts - lastInteractTs < 450;
       const onBattery = props.snap?.power?.onAcPower === false;
-      const minIntervalMs = interacting ? 16.0 : onBattery ? 41.6 : 32.0;
-      if (lastRenderTs > 0 && ts - lastRenderTs < minIntervalMs) {
-        rafId = requestAnimationFrame(tick);
-        return;
-      }
+      const minIntervalMs = interacting ? 16.0 : onBattery ? 41.6 : 33.0;
 
       const dt = lastTs ? Math.min(0.08, (ts - lastTs) / 1000) : 0.033;
       lastTs = ts;
-      lastRenderTs = ts;
       elapsed += dt;
+      const t0 = performance.now();
       renderFrame(dt);
-      rafId = requestAnimationFrame(tick);
+      const spentMs = performance.now() - t0;
+      scheduleNext(Math.max(0, minIntervalMs - spentMs - 2));
     };
 
     const requestOneFrame = () => {
-      if (document.hidden) return;
+      if (document.hidden || !hostRenderActive) return;
       if (!isRunning && !rafId) {
         rafId = requestAnimationFrame(() => {
           rafId = 0;
-          if (!document.hidden) renderFrame(0.016);
+          if (!document.hidden && hostRenderActive) {
+            plasmaDirty = true;
+            renderFrame(0.016);
+          }
         });
       }
     };
     requestOneFrameFn = requestOneFrame;
 
     const updateLoopState = () => {
-      const shouldRun = !document.hidden && !props.paused && !reducedMotion;
+      const shouldRun = !document.hidden && hostRenderActive && !props.paused && !reducedMotion;
       if (shouldRun && !isRunning) {
         isRunning = true;
         lastTs = 0;
-        lastRenderTs = 0;
+        plasmaDirty = true;
         rafId = requestAnimationFrame(tick);
       } else if (!shouldRun) {
         stopLoop();
-        if (dirtyFrame && !document.hidden) {
+        if (dirtyFrame && !document.hidden && hostRenderActive) {
           dirtyFrame = false;
           requestOneFrame();
         }
@@ -2538,15 +2594,17 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       const w = Math.max(1, Math.floor(canvas.clientWidth));
       const h = Math.max(1, Math.floor(canvas.clientHeight));
       cssH = h;
-      // Full native physical monitor DPI (<= 2.0x) — zero blocky high-DPI upscaling!
-      currentPixelRatio = Math.min(window.devicePixelRatio || 1, 2.0);
+      // Crisp native high-DPI (<= 1.5x) for horizon/stars/lines, decoupled 0.68x (<= 960x580) for smooth plasma/bloom!
+      currentPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
       canvasW = Math.max(1, Math.round(w * currentPixelRatio));
       canvasH = Math.max(1, Math.round(h * currentPixelRatio));
+      plasmaW = Math.min(960, Math.max(320, Math.round(w * 0.68)));
+      plasmaH = Math.min(580, Math.max(180, Math.round(h * 0.68)));
       renderer.setPixelRatio(currentPixelRatio);
       renderer.setSize(w, h, false);
-      hdrTarget.setSize(canvasW, canvasH);
-      let bw = Math.max(16, Math.floor(canvasW / 4));
-      let bh = Math.max(16, Math.floor(canvasH / 4));
+      plasmaTarget.setSize(plasmaW, plasmaH);
+      let bw = Math.max(16, Math.floor(plasmaW / 2));
+      let bh = Math.max(16, Math.floor(plasmaH / 2));
       for (let i = 0; i < bloomTargets.length; i++) {
         bloomTargets[i].setSize(bw, bh);
         bw = Math.max(8, Math.floor(bw / 2));
@@ -2566,7 +2624,8 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       bulkLineMat.uniforms.uAspect.value = w / h;
       bulkNodeMat.uniforms.uPixelRatio.value = currentPixelRatio;
       procMat.uniforms.uPixelRatio.value = currentPixelRatio;
-      bakedW = 0; // force crisp full-res geodesic cache rebuild on next frame
+      bakedW = 0; // force crisp geodesic cache rebuild on next frame
+      plasmaDirty = true;
       dirtyFrame = true;
       if (!isRunning) requestOneFrame();
     };
@@ -2640,6 +2699,11 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       updateLoopState();
     };
 
+    const unlistenRenderActive = windowControls.onRenderActive((active) => {
+      hostRenderActive = active;
+      updateLoopState();
+    });
+
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
@@ -2655,6 +2719,7 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
 
     onCleanup(() => {
       if (absorbTimer !== undefined) window.clearTimeout(absorbTimer);
+      unlistenRenderActive();
       stopLoop();
       ro.disconnect();
       canvas.removeEventListener("pointerdown", onPointerDown);
@@ -2670,7 +2735,7 @@ export default function SingularityCanvas(props: SingularityCanvasProps): JSX.El
       noiseTex.dispose();
       bakeMat.dispose();
       geoCache.dispose();
-      hdrTarget.dispose();
+      plasmaTarget.dispose();
       for (const bt of bloomTargets) bt.dispose();
       shadeMat.dispose();
       prefilterMat.dispose();

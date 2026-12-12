@@ -10,7 +10,7 @@ assignees: []
 <!-- Concise description of what went wrong. -->
 
 ## System Environment
-- **Quasar Version**: `v1.0.0` (or commit SHA)
+- **Quasar Version**: `v1.1.0` (or commit SHA)
 - **Windows 11 Build (`winver`)**: e.g., `Windows 11 24H2 (Build 26100.xxxx)`
 - **CPU / GPU / Adapter**: e.g., `AMD Ryzen 7 7800X3D`, `Radeon / GeForce`, `Wi-Fi 6E / Ethernet`
 - **System RAM**: e.g., `32 GB`

@@ -1,166 +1,96 @@
 <div align="center">
-  <img src="docs/assets/quasar-icon.png" alt="Quasar Logo" width="112" height="112" />
+  <img src="docs/assets/quasar-icon.png" width="88" height="88" alt="" />
   <h1>Quasar</h1>
-  <p><strong>Adaptive Windows 11 Resource Governor &amp; Relativistic Hardware Cockpit</strong></p>
-
+  <p><strong>See what’s competing for your PC. Give the app in front of you room to work.</strong></p>
+  <p>Windows 11 x64 &nbsp; · &nbsp; Rust + Tauri 2 &nbsp; · &nbsp; SolidJS + WebGL2 &nbsp; · &nbsp; MIT</p>
   <p>
-    <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0ea5e9?style=flat-square&logo=windows11&logoColor=white" alt="Windows 11 x64" />
-    <img src="https://img.shields.io/badge/Engine-Rust%20%2B%20Tauri%20v2-f97316?style=flat-square&logo=rust&logoColor=white" alt="Rust + Tauri v2" />
-    <img src="https://img.shields.io/badge/Safety-100%25%20Ring--3%20(No%20Drivers)-22c55e?style=flat-square" alt="100% Ring-3 Safe" />
-    <img src="https://img.shields.io/badge/Binary-~6.6%20MB%20Portable-8b5cf6?style=flat-square" alt="~6.6 MB Portable Binary" />
-    <img src="https://img.shields.io/badge/License-MIT-94a3b8?style=flat-square" alt="MIT License" />
-  </p>
-
-  <p>
-    <a href="#why-quasar">Why Quasar</a> ·
-    <a href="#the-live-singularity-visualization">Visualization</a> ·
-    <a href="#what-quasar-does-to-your-system">System Effects</a> ·
-    <a href="#performance--footprint">Performance</a> ·
-    <a href="#quick-start">Quick Start</a> ·
-    <a href="docs/SYSTEM_EFFECTS.md">Deep Technical Guide</a>
+    <a href="https://github.com/gbayerv26/quasar/releases/download/v1.1.0/Quasar_1.1.0_x64-setup.exe"><strong>Download installer</strong></a> &nbsp; · &nbsp;
+    <a href="https://github.com/gbayerv26/quasar/releases/download/v1.1.0/quasar-v1.1.0.exe">Portable EXE</a> &nbsp; · &nbsp;
+    <a href="https://github.com/gbayerv26/quasar/releases/tag/v1.1.0">v1.1.0 notes &amp; checksums</a>
   </p>
 </div>
 
----
+![Quasar cockpit showing running processes in orbit, live resource readings and the Top Load bar](docs/assets/quasar-cockpit.png)
 
-<p align="center">
-  <img src="docs/assets/quasar-cockpit.png" alt="Quasar Orbital Singularity Cockpit" width="100%" />
-</p>
+A build is using every core. Your editor is waiting for input, a call is in progress and yesterday’s browser tabs still occupy gigabytes. **Quasar** watches which processes are busy, which ones have gone quiet and which window you’re using. Its Rust engine can temporarily lower the priority of competing work and help Windows reclaim memory under pressure.
 
-## Why Quasar
+**New in 1.1.0** · Closing to the tray now unloads the entire WebView2 cockpit while the Rust governor keeps running. In a controlled comparison on one Windows 11 PC, median private committed memory for the tray process tree fell from **446 MiB to 10.6 MiB**. [See the tray comparison and test method](docs/V1_1_ENGINEERING.md#tray-measurements).
 
-Most Windows performance utilities fall into one of two traps: either bloated dashboards full of risky black-box "boost" switches that break Windows updates, or ugly legacy task-manager spreadsheets that hide what is actually slowing your PC down.
+## Start with the bottleneck
 
-**Quasar** takes a different approach:
-
-- **100% Native Ring-3 Rust Governance:** Every process restraint, RAM trim, CPU Energy Performance Preference (EPP) shift, NVMe ReTrim, and Dual-Stack DNS/NIC adjustment runs through documented Windows 11 User-Mode APIs (`Win32`, `DXGI`, `CIM`). **Zero kernel drivers, zero anti-cheat conflicts, zero cloud telemetry.**
-- **Cinema-Grade Telemetry You Can Actually Read at a Glance:** Your system is rendered as a live, physically inspired **Gargantua black hole & Event Horizon** driven 100% by real hardware telemetry. Live processes orbit as luminous stars, heavy resource consumers pull closer and glow hotter, and when Quasar trims idle memory or restrains a runaway app, you literally watch it spiral across the **Event Horizon** and get reclaimed.
-- **Dual-Layer Design (Standard Cockpit & Pro Workbench):** Launch into a calm, edge-to-edge **Standard Mode** orbital cockpit framed by 6 live sparkline pods and a 1-click **Top Load** strip — or flip to **Pro Mode** for synchronized `uPlot` multi-metric charts, a 3D interactive **Silicon Micro-Die**, full process/affinity/EcoQoS tables, per-NIC adapter controls, and a reversible **Decision Ledger**.
-- **Engineered to Stay Out of Your Way:** Ships as a single **~6.6 MB** portable executable. Uses **0% GPU** and **< 0.5% CPU** when minimized to the System Tray, and keeps active rendering whisper-light (~1 ms GPU shader time) via an axisymmetric full-resolution geodesic cache.
-
----
-
-## The Live Singularity Visualization
-
-Every visual detail in the Quasar viewport is tied directly to live Windows hardware sensors — never canned loops or fake curves.
-
-| Visual Element | Real Telemetry It Represents | How You Interact With It |
+| What you notice | What to look at | What Quasar can do |
 | --- | --- | --- |
-| **Swirling Accretion Disk** | Live **CPU load & average clock speed** — higher load speeds up Keplerian shear and heats the plasma from molten copper to blazing white-gold with relativistic Doppler beaming. | Drag to orbit, scroll to zoom (`60 FPS` interactive boost while moving; `30 FPS` silky idle). |
-| **Einstein Photon Ring** | Live **DPC / ISR interrupt latency** — stays calm golden-white when latency is clean (`< 1%`) and ripples with ionized shimmer during driver/interrupt spikes. | Visual early warning for audio crackle or micro-stutter causes. |
-| **Orbiting Process Stars & Wakes** | Your **top active Windows processes** — heavier CPU/RAM apps pull into tighter inner orbits with warmer glow and curved wakes; calm/EcoQoS apps cruise wider out. | **Hover** any star for live CPU/RAM/status tooltip; **Click** to jump straight to that process in the Process Manager. |
-| **Event Horizon Reclamation Core** | **Live governance sink** floating dead-center in the pitch-black void. Displays total **Reclaimed RAM** / **Vitality** at rest, and flashes the exact process (`vmmem · -90 MB trimmed`) whenever a star spirals into the black hole upon trim, restraint, or exit. | Watch memory trims, ProBalance restraints, and closed apps visibly cross the horizon in real time. |
-| **Top Load Strip** | Bottom-center 1-click bar highlighting the **top 3 heaviest processes** right now. | **Hover** a chip to flare its orbiting star; **Click** to inspect/cap/trim it immediately. |
-| **Peripheral 5D Bulk Lattice** | Subtle architectural outer framing that breathes along 5 telemetry axes (CPU, RAM, Disk, Network, GPU). | Switch modes anytime: `Singularity × 5D`, pure `Gargantua`, or `5D Bulk`. |
-| **3D Silicon Micro-Die** | Real detected CPU core/CCD/P-core & E-core layout in the **Hardware Lab** with per-core thermal glow and live frequency readouts. | Click individual silicon cores to inspect per-core clocks, load, and DPC contribution. |
+| Typing feels sluggish during a build or export | **Top Load** shows which processes are using the CPU. | **ProBalance** can lower a sustained background load’s priority and request Efficiency Mode. The background job may take longer. |
+| Switching apps gets slower as RAM fills up | **Memory** shows pressure, working sets and page faults. | **SmartTrim** looks for quiet background processes and backs off when recently selected apps start faulting heavily. |
+| The fans keep running after you step away | **Energy** shows the current workload and power settings. | The energy governor can change the balance between responsiveness and power use as activity changes. |
+| You want to know what changed | Open **Decision Ledger** in Pro mode. | Inspect the reason, target and result of a decision. Use **Undo** where available or define a process rule for future runs. |
 
-> For the full graphics architecture — including the axisymmetric `RGBA16F` geodesic cache, analytical native high-DPI anti-aliasing, dual-epoch fluid turbulence texture, shadow-preserving Dual-Kawase HDR bloom, and AgX tone mapping — see [**docs/VISUALIZATION_AND_PERFORMANCE.md**](docs/VISUALIZATION_AND_PERFORMANCE.md).
+**Try it during your next build.** Start in Standard mode, select a star or a process in Top Load, then switch to Pro mode to inspect the numbers. Compare typing responsiveness *and* build duration with ProBalance on and off. If the build itself is the priority, a rule can exclude it from restraint.
 
----
+## Reading the cockpit
 
-## What Quasar Does to Your System
+Each orbiting star represents a running process. Heavier consumers move inward. CPU load and clock speed drive the disk, while time spent handling interrupts and deferred procedure calls (DPCs) changes the shimmer around the ring. The **5D Bulk** view maps CPU, RAM, disk, network and GPU activity onto five axes.
 
-Quasar focuses on **safe, measurable responsiveness** — preventing background tasks from starving your active game, IDE, browser, or audio DAW without breaking Windows stability.
+An inward streak can mean a process exited, ProBalance restrained it or SmartTrim acted on it. Check the ledger to tell which happened. For a closer look, **Hardware Lab** maps the detected CPU topology, and Pro mode puts synchronized charts next to the process tools.
 
-| Subsystem | What It Does | Real-World Effect | Reversibility |
-| --- | --- | --- | --- |
-| **ProBalance Governor** | Detects non-foreground processes saturating CPU while you work or game and temporarily lowers their priority / applies EcoQoS. | Eliminates UI freezes, mouse hitching, and 1% low frame drops during background compiles, updates, or indexing. | **Automatic** (restores priority as soon as load drops) + 1-click **Undo** in Ledger. |
-| **SmartTrim Memory Relief** | Trims bloated working sets of idle background processes and optionally flushes Windows standby memory under high pressure (never touches foreground apps or system processes). | Reclaims hundreds of MB to several GB of RAM before Windows starts heavy pagefile thrashing. | **In-memory only** — apps page back naturally if needed; zero permanent change. |
-| **Adaptive Intent & Energy (EPP)** | Automatically switches power intent (`Adaptive`, `Gaming`, `Work`, `Creator`, `Silent`) and tunes Intel/AMD **Hardware P-State EPP** (`0–100`) cleanly on AC vs DC battery. | Snappier boost responsiveness on AC and gaming; cooler, quieter fans and longer runtime on battery. | **1-click Restore Windows Defaults** or change anytime in Energy view. |
-| **GPU Telemetry (Zero Overhead)** | Reads live VRAM, GPU utilization, temperature, power, and clocks via native **DXGI** + dynamic **AMD ADL2 (`atiadlxx.dll`)** & **NVIDIA NVML (`nvml.dll`)**. | Full GPU awareness in ~0.40 ms without installing bloated vendor background suites. | **Read-only** telemetry. |
-| **NVMe & Storage Care** | Detects real NVMe/SSD temperatures, health wear, and media type, with 1-click safe Windows **ReTrim (`Optimize-Volume`)**. | Keeps SSD write latency fast and monitors thermal throttling. | **Standard Windows maintenance** command. |
-| **Network & Dual-Stack DNS/DoH** | Benchmarks DNS resolvers (Cloudflare, Google, Quad9, AdGuard), applies **IPv4 + IPv6 DNS-over-HTTPS**, tunes allowlisted Wi-Fi/Ethernet NIC properties by interface index, and configures TCP stack settings (`BBR2` / `CUBIC` with automatic Win11 loopback safety rollback). | Lower DNS lookup latency, encrypted DNS privacy, and reduced bufferbloat/jitter. | **Every change logged** with 1-click **Undo** and **Restore Windows Defaults**. |
-| **Protected Process Shield** | Hard-coded kernel-safety allowlist blocking any priority/trim/affinity action against `System`, `csrss.exe`, `lsass.exe`, `dwm.exe`, `audiodg.exe`, `MsMpEng.exe`, `EasyAntiCheat`, `BEService`, `vgc.exe`, and `quasar.exe`. | Prevents BSODs, audio dropouts, Windows Defender interference, and anti-cheat false positives. | **Always enforced** in Rust core. |
+![Quasar Memory view with RAM composition, process working sets and SmartTrim controls](docs/assets/quasar-memory.png)
 
-> For an exhaustive breakdown of every Windows API, Registry key, CIM command, and safety guard, read [**docs/SYSTEM_EFFECTS.md**](docs/SYSTEM_EFFECTS.md).
+## Inside the governor
 
----
+### CPU scheduling that follows focus
 
-## Performance & Footprint
+The engine waits for repeated high readings before restraining a background process. It smooths DPC and interrupt activity over time and can lower the intervention threshold by up to **five percentage points** when the CPU is spending more time servicing that work.
 
-A resource governor should never become a resource hog itself.
+On supported hybrid CPUs, persistent contention can trigger a second step. Quasar asks Windows to schedule eligible background work on efficiency cores using CPU Sets. It skips this step for processes with a matching user rule and releases its preference when the process comes to the foreground. [Read the scheduling policy](src-tauri/src/governor/probalance.rs).
 
-| Metric | Project reference measurements | Notes |
-| --- | --- | --- |
-| **Portable Binary Size** | **~6.6 MB** (`quasar-v1.0.0.exe`) | Single self-contained Rust + Tauri v2 executable (uses Windows 11 built-in WebView2). |
-| **Background Tray GPU Usage** | **0.0%** | WebGL2 render loop halts completely (`0 FPS`) when minimized to tray or hidden. |
-| **Background Tray CPU Usage** | **< 0.5%** | Lightweight native Rust telemetry & governor loop. |
-| **Active Window GPU Cost** | **~1 ms / frame** (~2–5% GPU on mid-range dGPU) | Zero per-frame raymarching via axisymmetric geodesic cache + prebaked turbulence texture + quarter-res Dual-Kawase bloom. |
-| **Active Framerate Cadence** | **30 FPS** visible (including 2nd monitor) · **60 FPS** while dragging/zooming · **24 FPS** battery · **0 FPS** hidden | Smooth even while working in other windows; zero stutter. |
-| **GPU Sensor Poll Latency** | **~0.40 ms** | Native DXGI + dynamically loaded ADL2/NVML (no WMI/PowerShell polling). |
-| **Rust Core Unit Tests** | **65 tests passed** | Zero Clippy warnings (`cargo clippy --all-targets -- -D warnings`). |
+### Why a smaller app can be a better memory candidate
 
----
+In a [SmartTrim test](src-tauri/src/governor/smart_trim.rs), one process swings between 420 and 900 MB, another sits at 500 MB, and a third uses 550 MB with regular page faults. **The quiet 500 MB process ranks first.** The largest one changes too quickly to qualify.
 
-![Quasar Memory view with live RAM composition and SmartTrim controls](docs/assets/quasar-memory.png)
+SmartTrim weighs current pressure and how long it has persisted. It can lower memory priority first, then request a working-set trim under greater or sustained pressure. A two-minute cooldown and a separate backoff for rising page faults limit repeated interventions. Windows may need to bring evicted pages back when you return to an app.
 
-## System Tray & Background Governance
+### Rendering only what changes
 
-When you click the window **Close (`×`)** button, Quasar prompts you clearly with two choices:
+The black hole’s light paths stay the same during a horizontal orbit, so Quasar caches them. When the view is steady, plasma and bloom update at about **15 Hz**. The sharp ring, stars and process markers update separately, targeting **30 FPS** on AC power and **60 FPS** during interaction. On battery the steady view targets **24 FPS**.
 
-- **Minimize to Tray *(Recommended)*:** Hides the UI (`0%` GPU) while keeping **ProBalance**, **SmartTrim**, and **Energy governance** active in the background. Right-click the Quasar icon in the Windows System Tray (bottom-right near the clock) anytime to reopen or exit.
-- **Quit Completely:** Shuts down Quasar and stops all background governance immediately.
+| Window state | What stays active |
+| --- | --- |
+| Minimized to the taskbar | The window stays loaded. Quasar pauses rendering and the live telemetry feed to the UI. |
+| **Minimize to Tray** or `--minimized` | The WebView2 window is destroyed. The native governor continues sampling and applying enabled policies. Choose **Open Quasar** from the tray to rebuild the view. |
+| **Quit** from the tray | Quasar stops background governance and exits. Persistent Windows settings can remain in effect. |
 
-Optional **Silent Elevated Autostart** (in *Settings*) registers a clean Windows Task Scheduler logon task (`ONLOGON`, highest privilege) so Quasar starts silently in the tray with zero UAC prompt on reboot.
+Explore the [1.1.0 engineering notes](docs/V1_1_ENGINEERING.md), [rendering pipeline](docs/VISUALIZATION_AND_PERFORMANCE.md), [Windows APIs and system effects](docs/SYSTEM_EFFECTS.md) and [original design research](docs/RESEARCH.md).
 
----
+## Install and configure
 
-## Quick Start
+1. Choose the **installer** for automatic tray startup at sign-in, or run the **portable EXE** directly. Both use the Microsoft Edge WebView2 Runtime on Windows 11 x64. If you’re upgrading, quit the running copy first.
+2. Start as a standard user. Inspect processes and sensors, then review the automatic policies, which are enabled by default. Use **Elevate Now** when a Windows operation requires administrator rights.
+3. Check storage health, compare DNS providers or review startup entries in Pro mode. Changes to DNS, adapter settings, power plans and startup can persist after exit. Review each change before applying it.
 
-### Option 1: Windows Installer *(Recommended — Includes Run on Startup)*
-1. Download **`Quasar_1.0.0_x64-setup.exe`** from the [Releases](../../releases) page.
-2. Run the setup wizard (install for *Current User* or *All Users*).
-3. Quasar installs cleanly with Start Menu & Desktop shortcuts, a standard Windows **Apps & Features** uninstaller, and **automatically launches silently in the System Tray on Windows startup (`0%` GPU)** — with full cleanup on uninstall.
+Quasar runs in Windows user mode and installs no kernel driver. Its [process protection list](src-tauri/src/sys/safety.rs) excludes critical system, audio and security processes from tuning. Sensor availability varies by hardware and driver.
 
-### Option 2: Portable Binary
-1. Download **`quasar-v1.0.0.exe`** from the [Releases](../../releases) page.
-2. Run it anywhere on **Windows 11 (64-bit)** — no installer required. You can toggle **Launch on Windows Startup** or **Silent Elevated Autostart** anytime inside *Settings*.
-   - Standard user mode unlocks live telemetry, Process Explorer, SmartTrim (user processes), and GPU/Storage readouts.
-   - Click **Elevate Now** in the top bar (or Run as Administrator) to unlock full ProBalance, EPP power tuning, NIC/DNS/DoH configuration, and NVMe ReTrim.
+**Network activity.** The live latency probe is enabled by default. It tests TCP connectivity to `1.1.1.1` or `8.8.8.8` on port 443. You can turn off **Network Probe** in Settings. Running a DNS benchmark also contacts the providers being tested.
 
-### Option 3: Build from Source
+## Build from source
 
-**Prerequisites:**
-- Windows 11 (64-bit) with built-in Microsoft Edge WebView2
-- [Rust](https://rustup.rs/) (`stable-x86_64-pc-windows-msvc`)
-- [Node.js](https://nodejs.org/) 20+
+Use Windows 11 x64, Node.js 22, stable Rust with the MSVC toolchain, Visual Studio C++ Build Tools, the Windows SDK and WebView2. From the repository root, run these commands in PowerShell.
 
 ```powershell
-# 1. Install frontend dependencies
-npm ci
-
-# 2. Build both the portable binary and Windows NSIS installer
 $env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-msvc"
-$env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/build -C strip=symbols -C link-arg=/PDBALTPATH:%_PDB%"
-npx tauri build --bundles nsis
-
-# Outputs:
-# - Portable binary: src-tauri/target/release/quasar.exe
-# - Windows setup:   src-tauri/target/release/bundle/nsis/Quasar_1.0.0_x64-setup.exe
+npm ci
+npm run tauri -- build --bundles nsis
 ```
 
-To run the full test & lint suite:
+The portable binary is `src-tauri/target/release/quasar.exe`. The installer is under `src-tauri/target/release/bundle/nsis/`.
 
 ```powershell
-npm run typecheck
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+npm run build
+cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --locked
 ```
 
----
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
 
-## Privacy, Security & Safety
+## Credits
 
-- **Zero Telemetry / Zero Analytics:** Quasar never phones home, never collects hardware fingerprints, and never transmits system data. The only optional outbound network activity is when *you* explicitly trigger the DNS Latency Benchmark (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, `94.140.14.14`).
-- **No Kernel Drivers:** 100% Ring-3 user-mode code — completely compatible with Vanguard, Easy Anti-Cheat, BattlEye, and Windows Core Isolation / HVCI.
-- **Full Auditability & Rollback:** Every governance action writes to the local **Decision Ledger** with **1-click Undo** and a global **Restore Windows Defaults** button.
-
-See [SECURITY.md](SECURITY.md) for responsible disclosure and [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
-
-## Credits & Built With
-
-Google Gemini Neon (Antigravity) co-engineered the Rust Ring-3 governor, the WebGL2/GLSL3 relativistic Gargantua HDR renderer, and the application architecture.
-
-## License
-
-Licensed under the [MIT License](LICENSE). Copyright © Quasar Contributors.
+Google Gemini Neon (Antigravity) co-engineered the Rust governor, the WebGL2 renderer and the application architecture.

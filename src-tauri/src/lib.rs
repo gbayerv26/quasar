@@ -6,15 +6,30 @@ use std::sync::Arc;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
 
 use crate::governor::autopilot::{apply_backdrop_to_main_window, ArbiterEngine};
 
-fn show_main_window(app: &tauri::AppHandle) {
+fn show_main_window(app: &tauri::AppHandle, engine: &ArbiterEngine) {
+    engine.set_ui_active(true);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        let _ = window.emit("arbiter://render-active", true);
+        return;
+    }
+
+    // Recreate the WebView2 UI on demand after tray teardown (~150ms, 0% GPU & ~15 MiB RAM while in tray).
+    if let Some(win_cfg) = app.config().app.windows.first() {
+        if let Ok(builder) = WebviewWindowBuilder::from_config(app, win_cfg) {
+            if let Ok(win) = builder.build() {
+                let cfg = engine.config();
+                apply_backdrop_to_main_window(app, engine.effective_is_dark(), &cfg.surface_material);
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }
     }
 }
 
@@ -22,23 +37,26 @@ fn show_main_window(app: &tauri::AppHandle) {
 pub fn run() {
     let engine = Arc::new(ArbiterEngine::new());
     let engine_setup = Arc::clone(&engine);
+    let engine_win = Arc::clone(&engine);
+    let engine_run = Arc::clone(&engine);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(engine)
         .setup(move |app| {
             let cfg = engine_setup.config();
             let is_dark = engine_setup.effective_is_dark();
 
-            // Apply Windows 11 native Liquid Glass / Mica / Solid backdrop & synchronized dark mode
-            apply_backdrop_to_main_window(app.handle(), is_dark, &cfg.surface_material);
-
             let start_hidden = cfg.start_minimized
                 || std::env::args()
                     .any(|a| a.eq_ignore_ascii_case("--minimized") || a.eq_ignore_ascii_case("--tray"));
             if start_hidden {
+                engine_setup.set_ui_active(false);
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
+                    let _ = window.destroy();
                 }
+            } else {
+                engine_setup.set_ui_active(true);
+                apply_backdrop_to_main_window(app.handle(), is_dark, &cfg.surface_material);
             }
 
             // Build native Windows 11 System Tray menu
@@ -68,20 +86,25 @@ pub fn run() {
             )?;
 
             let engine_menu = Arc::clone(&engine_setup);
+            let engine_tray_click = Arc::clone(&engine_setup);
             let mut tray_builder = TrayIconBuilder::with_id("arbiter-tray")
                 .menu(&tray_menu)
                 .tooltip("Quasar — Running in Background (Right-click to Quit)")
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app_handle, event| match event.id.as_ref() {
-                    "open" => show_main_window(app_handle),
+                    "open" => show_main_window(app_handle, &engine_menu),
                     "mode_adaptive" => {
-                        if engine_menu.set_intent_mode("adaptive".to_string()).is_ok() {
+                        if engine_menu.set_intent_mode("adaptive".to_string()).is_ok()
+                            && engine_menu.is_ui_active()
+                        {
                             let _ = app_handle
                                 .emit("arbiter://telemetry", engine_menu.latest_snapshot());
                         }
                     }
                     "mode_focus" => {
-                        if engine_menu.set_intent_mode("focus".to_string()).is_ok() {
+                        if engine_menu.set_intent_mode("focus".to_string()).is_ok()
+                            && engine_menu.is_ui_active()
+                        {
                             let _ = app_handle
                                 .emit("arbiter://telemetry", engine_menu.latest_snapshot());
                         }
@@ -90,31 +113,35 @@ pub fn run() {
                         if engine_menu
                             .set_intent_mode("throughput".to_string())
                             .is_ok()
+                            && engine_menu.is_ui_active()
                         {
                             let _ = app_handle
                                 .emit("arbiter://telemetry", engine_menu.latest_snapshot());
                         }
                     }
                     "mode_quiet" => {
-                        if engine_menu.set_intent_mode("quiet".to_string()).is_ok() {
+                        if engine_menu.set_intent_mode("quiet".to_string()).is_ok()
+                            && engine_menu.is_ui_active()
+                        {
                             let _ = app_handle
                                 .emit("arbiter://telemetry", engine_menu.latest_snapshot());
                         }
                     }
                     "quit" => {
+                        engine_menu.request_explicit_quit();
                         engine_menu.shutdown();
                         app_handle.exit(0);
                     }
                     _ => {}
                 })
-                .on_tray_icon_event(|tray, event| {
+                .on_tray_icon_event(move |tray, event| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
                     } = event
                     {
-                        show_main_window(tray.app_handle());
+                        show_main_window(tray.app_handle(), &engine_tray_click);
                     }
                 });
 
@@ -128,12 +155,36 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(move |window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    // Destroy WebView2 completely on tray minimize so 0% GPU & ~15 MiB RAM remain in tray.
                     api.prevent_close();
-                    let _ = window.hide();
+                    engine_win.set_ui_active(false);
+                    let _ = window.emit("arbiter://render-active", false);
+                    let _ = window.destroy();
                 }
+                WindowEvent::Resized(_) => {
+                    let minimized = window.is_minimized().unwrap_or(false);
+                    let should_be_active = !minimized;
+                    if engine_win.is_ui_active() != should_be_active {
+                        engine_win.set_ui_active(should_be_active);
+                        let _ = window.emit("arbiter://render-active", should_be_active);
+                    }
+                }
+                WindowEvent::Focused(true) => {
+                    if !window.is_minimized().unwrap_or(false) && !engine_win.is_ui_active() {
+                        engine_win.set_ui_active(true);
+                        let _ = window.emit("arbiter://render-active", true);
+                    }
+                }
+                WindowEvent::Destroyed => {
+                    engine_win.set_ui_active(false);
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -194,6 +245,14 @@ pub fn run() {
             commands::set_surface_material,
             commands::quit_app,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Quasar");
+        .build(tauri::generate_context!())
+        .expect("error while building Quasar");
+
+    app.run(move |_app_handle, event| {
+        if let RunEvent::ExitRequested { api, .. } = event {
+            if !engine_run.is_explicit_quit() {
+                api.prevent_exit();
+            }
+        }
+    });
 }

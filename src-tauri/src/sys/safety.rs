@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn shield_protects_critical_processes() {
         for n in ["System", "csrss.exe", "LSASS.EXE", "dwm.exe", "audiodg.exe", "Memory Compression",
-                  "MsMpEng.exe", "EasyAntiCheat_EOS.exe", "BEService.exe", "vgc.exe", "arbiter.exe", "quasar.exe", "quasar-v1.0.0.exe"] {
+                  "MsMpEng.exe", "EasyAntiCheat_EOS.exe", "BEService.exe", "vgc.exe", "arbiter.exe", "quasar.exe", "quasar-v1.0.0.exe", "quasar-v1.1.0.exe"] {
             assert!(is_protected_process(1234, n), "{n} must be protected");
         }
         assert!(is_protected_process(0, "anything.exe"));

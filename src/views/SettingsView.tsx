@@ -89,7 +89,7 @@ export default function SettingsView(props: SettingsViewProps) {
   const buildDiagnosticsJson = () =>
     JSON.stringify(
       {
-        app: "Quasar v1.0.0",
+        app: "Quasar v1.1.0",
         generatedAt: new Date().toISOString(),
         topology: topo(),
         privilege: priv(),
@@ -614,7 +614,7 @@ export default function SettingsView(props: SettingsViewProps) {
           <div class="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--fg-subtle)]">
             <span class="flex items-center gap-1.5 font-medium text-[var(--fg-muted)]">
               <Sparkles size={13} class="text-[var(--accent-text)]" />
-              Quasar v1.0.0 — SolidJS + Rust Ring-3 Windows Governor
+              Quasar v1.1.0 — SolidJS + Rust Ring-3 Windows Governor
             </span>
             <Show when={topo()}>
               {(t) => <span class="num text-[11px]">{t().osVersion}</span>}

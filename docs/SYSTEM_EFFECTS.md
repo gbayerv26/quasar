@@ -1,34 +1,33 @@
 # Quasar — System Effects, Windows APIs & Safety Architecture
 
-This guide documents **everything Quasar reads or changes on Windows 11**, the exact Ring-3 APIs it uses, what effects you can expect in daily use, and how every modification can be reversed cleanly.
+This guide covers the Windows controls used by Quasar. See the [1.1.0 engineering notes](V1_1_ENGINEERING.md) for tray measurements, scheduling decisions and memory examples.
 
----
-
-## 1. Core Safety Model (100% Ring-3)
+## 1. Core safety model
 
 Quasar operates strictly in **Windows User Mode (Ring 3)**:
 
-- **Zero kernel drivers (`.sys`):** No unsigned drivers, no vulnerable Bring-Your-Own-Vulnerable-Driver (BYOVD) blobs, no interference with Windows Memory Integrity (HVCI) or game anti-cheats.
+- **User mode.** Quasar installs no kernel driver. Windows permissions and other software can restrict which controls are available.
+
 - **Protected Process Shield (`src-tauri/src/sys/safety.rs`):** Every mutating process command (`set_priority`, `set_affinity`, `set_eco_qos`, `trim_working_set`, `set_cpu_cap`, `probalance_restrain`) passes through a central `guard(pid, name)` check that blocks:
   - PID `0` (System Idle) and PID `4` (NT Kernel)
   - Critical OS processes: `System`, `Registry`, `smss.exe`, `csrss.exe`, `wininit.exe`, `services.exe`, `lsass.exe`, `svchost.exe`, `dwm.exe`, `winlogon.exe`, `fontdrvhost.exe`, `Memory Compression`, `audiodg.exe`
   - Security & Anti-Cheat services: `MsMpEng.exe`, `SecurityHealthService.exe`, `EasyAntiCheat*`, `BEService.exe`, `vgc.exe`, `vgtray.exe`
   - Quasar itself (`std::process::id()`, `quasar*.exe`, `arbiter.exe`)
-- **Decision Ledger & Reversibility:** Every action records its before/after state in the local Decision Ledger (`%APPDATA%\dev.quasar.governor\`) with 1-click **Undo** and a global **Restore Windows Defaults** reset.
+- **Decision Ledger.** Inspect actions and results locally. Undo is available when Quasar records a corresponding recovery action. A reset cannot reconstruct the exact pages that were in RAM or every previous Windows setting.
 
----
+## 2. Subsystem-by-subsystem breakdown
 
-## 2. Subsystem-by-Subsystem Breakdown
+### A. ProBalance
 
-### A. ProBalance (Dynamic CPU Restraint)
-- **How it works:** Continuously monitors per-process CPU saturation alongside the active foreground window (`GetForegroundWindow` + `GetWindowThreadProcessId`). When a background process consumes heavy CPU above the configured threshold while the system is busy, Quasar temporarily lowers its scheduling class (`SetPriorityClass` → `BELOW_NORMAL_PRIORITY_CLASS`) and optionally applies Windows 11 Efficiency Mode (`SetProcessInformation` with `ProcessPowerThrottling` / `PROCESS_POWER_THROTTLING_EXECUTION_SPEED`).
-- **Effect on your PC:** Background tasks (compilers, browser tabs, updaters, archive extractors, cloud sync) still finish their work, but stop causing mouse stutter, audio crackle, or 1% low FPS drops in your active window.
-- **Persistence:** **Temporary / in-memory only.** Original priorities restore automatically as soon as load subsides or Quasar exits.
+[ProBalance](../src-tauri/src/governor/probalance.rs) waits for sustained CPU contention. It can request `BELOW_NORMAL_PRIORITY_CLASS`, low I/O priority and EcoQoS. The CPU threshold responds to a moving average of DPC and interrupt activity. The foreground process tree, protected processes, exclusions and detected call apps are filtered before restraint.
 
-### B. SmartTrim (Working-Set Memory Relief)
-- **How it works:** Calls `EmptyWorkingSet` / `SetProcessWorkingSetSizeEx` on non-foreground, non-protected processes that exceed the idle memory threshold (or on demand via **Relieve RAM**). With elevation, can also nudge Windows standby lists cleanly under high memory pressure.
-- **Effect on your PC:** Frees idle committed pages back to the OS standby/free pool — visible immediately in the **Event Horizon Reclamation Core** (`-XXX MB trimmed`). Especially helpful on 16 GB systems running heavy browsers, Electron apps, WSL (`vmmem`), and games side-by-side.
-- **Persistence:** **In-memory only.** Active pages remain resident; trimmed idle pages fault back transparently if an app needs them again.
+On hybrid processors, a third active restraint sample can trigger `SetProcessDefaultCpuSets` for efficiency cores if no user rule matches. When focus changes to that app, the governor releases its restraint. CPU Set release returns the process to default scheduling. It does not reconstruct an earlier selection made by a different utility.
+
+### B. SmartTrim
+
+[SmartTrim](../src-tauri/src/governor/smart_trim.rs) monitors changes in process working sets and page faults. A proportional–integral controller adjusts the number of candidates with memory pressure. The governor skips busy or unstable candidates, reduces memory priority to 2 and can request `SetProcessWorkingSetSizeEx` under higher or sustained pressure.
+
+The two-minute cooldown limits repeat attempts. Repeated high fault rates after selection can pause further action. Undo can restore memory priority when recorded. Windows controls when pages return to the working set, so resuming a trimmed app may take longer.
 
 ### C. CPU Affinity, Job Object CPU Caps & EcoQoS
 - **How it works:**

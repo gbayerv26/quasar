@@ -203,6 +203,22 @@ export const windowControls = {
       un?.();
     };
   },
+  /** Explicit Rust-emitted suspend/resume signal for taskbar minimize & tray hide (fixes WebView2 document.hidden). */
+  onRenderActive: (cb: (active: boolean) => void): Unlisten => {
+    if (!isTauri) return () => undefined;
+    let disposed = false;
+    let un: (() => void) | null = null;
+    listen<boolean>("arbiter://render-active", (ev) => cb(!!ev.payload))
+      .then((fn) => {
+        if (disposed) fn();
+        else un = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      un?.();
+    };
+  },
   /** Keep native backdrop in sync with the chosen theme (null = follow system). */
   setTheme: async (theme: "dark" | "light" | null): Promise<void> => {
     if (!isTauri) return;

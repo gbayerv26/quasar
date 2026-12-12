@@ -6,8 +6,17 @@ use crate::sys::process_ctl::set_memory_priority;
 use crate::sys::types::{ArbiterConfig, LedgerEntry, TelemetrySnapshot};
 
 const COOLDOWN_MS: u64 = 120_000;
-const MAX_CANDIDATES_PER_TICK: usize = 3;
+const MAX_PI_CANDIDATES_PER_TICK: usize = 4;
 const MAX_MANUAL_COLD_TARGETS: usize = 12;
+
+/// Rolling Memory-Fit stability estimate per PID (EWMA working set, churn MAD, fault EMA).
+#[derive(Debug, Clone, Copy)]
+struct MemoryFitState {
+    ws_ema_mb: f64,
+    ws_mad_mb: f64,
+    fault_ema: f64,
+    samples: u32,
+}
 
 #[derive(Debug, Clone)]
 pub struct SmartTrimCandidate {
@@ -17,10 +26,16 @@ pub struct SmartTrimCandidate {
     pub page_faults_per_sec: f64,
     pub current_memory_priority: u8,
     pub stage2_trim: bool,
+    pub coldness_score: f64,
 }
 
 pub struct SmartTrimGovernor {
     last_trimmed_ms: HashMap<u32, u64>,
+    mem_fit: HashMap<u32, MemoryFitState>,
+    /// TMO-inspired integral memory pressure accumulator (0..=20).
+    pressure_integral: f64,
+    /// Exponentially decayed refault-stall backoff (0..=1); pauses trims when recently trimmed apps refault.
+    refault_backoff: f64,
 }
 
 impl Default for SmartTrimGovernor {
@@ -33,6 +48,96 @@ impl SmartTrimGovernor {
     pub fn new() -> Self {
         Self {
             last_trimmed_ms: HashMap::new(),
+            mem_fit: HashMap::new(),
+            pressure_integral: 0.0,
+            refault_backoff: 0.0,
+        }
+    }
+
+    /// Update Memory-Fit per-PID working-set stability and TMO-style PI pressure controller.
+    pub fn observe(&mut self, snapshot: &TelemetrySnapshot, config: &ArbiterConfig) {
+        let alive: HashSet<u32> = snapshot.processes.iter().map(|p| p.pid).collect();
+        self.last_trimmed_ms.retain(|pid, _| alive.contains(pid));
+        self.mem_fit.retain(|pid, _| alive.contains(pid));
+
+        let mut recently_trimmed_refaulting = false;
+        let refault_trip = (config.smart_trim_max_faults_per_sec * 2.0).max(8.0);
+
+        for p in &snapshot.processes {
+            if p.pid <= 4 {
+                continue;
+            }
+            self.mem_fit
+                .entry(p.pid)
+                .and_modify(|s| {
+                    let delta = p.working_set_mb - s.ws_ema_mb;
+                    s.ws_ema_mb += 0.25 * delta;
+                    s.ws_mad_mb = 0.75 * s.ws_mad_mb + 0.25 * delta.abs();
+                    s.fault_ema = 0.70 * s.fault_ema + 0.30 * p.page_faults_per_sec;
+                    s.samples = s.samples.saturating_add(1);
+                })
+                .or_insert(MemoryFitState {
+                    ws_ema_mb: p.working_set_mb,
+                    ws_mad_mb: 0.0,
+                    fault_ema: p.page_faults_per_sec,
+                    samples: 1,
+                });
+
+            if let Some(&trimmed_at) = self.last_trimmed_ms.get(&p.pid) {
+                if snapshot.timestamp_ms.saturating_sub(trimmed_at) < COOLDOWN_MS
+                    && p.page_faults_per_sec >= refault_trip
+                {
+                    recently_trimmed_refaulting = true;
+                }
+            }
+        }
+
+        if recently_trimmed_refaulting {
+            self.refault_backoff = (self.refault_backoff + 0.50).min(1.0);
+            self.pressure_integral *= 0.50;
+        } else {
+            self.refault_backoff *= 0.75;
+            if self.refault_backoff < 0.02 {
+                self.refault_backoff = 0.0;
+            }
+        }
+
+        let err = snapshot.memory.load_pct as f64 - config.smart_trim_pressure_pct as f64;
+        if err >= 0.0 {
+            self.pressure_integral = (self.pressure_integral + err * 0.15).clamp(0.0, 20.0);
+        } else {
+            self.pressure_integral = (self.pressure_integral * 0.75).max(0.0);
+        }
+    }
+
+    fn trim_budget(&self, snapshot: &TelemetrySnapshot, config: &ArbiterConfig) -> usize {
+        if self.refault_backoff >= 0.65 {
+            return 0;
+        }
+        let prop = (snapshot.memory.load_pct as f64 - config.smart_trim_pressure_pct as f64).max(0.0);
+        let pi_out = prop + self.pressure_integral * 0.50;
+        if pi_out >= 12.0 {
+            MAX_PI_CANDIDATES_PER_TICK
+        } else if pi_out >= 6.0 {
+            3
+        } else if pi_out >= 2.0 {
+            2
+        } else {
+            1
+        }
+    }
+
+    fn coldness_score(&self, pid: u32, ws_mb: f64, faults_per_sec: f64) -> Option<f64> {
+        if let Some(s) = self.mem_fit.get(&pid) {
+            let churn_ratio = s.ws_mad_mb / s.ws_ema_mb.max(1.0);
+            // Block actively oscillating working sets once observed across >=2 ticks.
+            if s.samples >= 2 && churn_ratio > 0.15 {
+                return None;
+            }
+            let eff_faults = faults_per_sec.max(s.fault_ema);
+            Some(ws_mb / (1.0 + eff_faults * 1.5 + churn_ratio * 8.0))
+        } else {
+            Some(ws_mb / (1.0 + faults_per_sec * 1.5))
         }
     }
 
@@ -46,43 +151,59 @@ impl SmartTrimGovernor {
             return Vec::new();
         }
 
-        let stage2_trim =
-            snapshot.memory.load_pct >= config.smart_trim_pressure_pct.saturating_add(5);
+        let budget = self.trim_budget(snapshot, config);
+        if budget == 0 {
+            return Vec::new();
+        }
+
+        let stage2_trim = snapshot.memory.load_pct
+            >= config.smart_trim_pressure_pct.saturating_add(5)
+            || self.pressure_integral >= 10.0;
 
         let mut candidates: Vec<SmartTrimCandidate> = snapshot
             .processes
             .iter()
-            .filter(|p| {
-                p.pid > 4
+            .filter_map(|p| {
+                let hist_fault_ok = self
+                    .mem_fit
+                    .get(&p.pid)
+                    .is_none_or(|s| s.samples < 2 || s.fault_ema <= config.smart_trim_max_faults_per_sec);
+                let eligible = p.pid > 4
                     && !p.is_foreground
                     && p.pid != snapshot.foreground_pid
                     && !p.is_protected
                     && !excluded_pids.contains(&p.pid)
                     && p.working_set_mb >= config.smart_trim_min_working_set_mb
                     && p.page_faults_per_sec <= config.smart_trim_max_faults_per_sec
+                    && hist_fault_ok
                     && p.cpu_pct < 2.0
                     && (stage2_trim || p.memory_priority == 0 || p.memory_priority > 2)
                     && self
                         .last_trimmed_ms
                         .get(&p.pid)
-                        .is_none_or(|&last| snapshot.timestamp_ms.saturating_sub(last) >= COOLDOWN_MS)
-            })
-            .map(|p| SmartTrimCandidate {
-                pid: p.pid,
-                name: p.name.clone(),
-                working_set_mb: p.working_set_mb,
-                page_faults_per_sec: p.page_faults_per_sec,
-                current_memory_priority: p.memory_priority,
-                stage2_trim,
+                        .is_none_or(|&last| snapshot.timestamp_ms.saturating_sub(last) >= COOLDOWN_MS);
+                if !eligible {
+                    return None;
+                }
+                let coldness_score = self.coldness_score(p.pid, p.working_set_mb, p.page_faults_per_sec)?;
+                Some(SmartTrimCandidate {
+                    pid: p.pid,
+                    name: p.name.clone(),
+                    working_set_mb: p.working_set_mb,
+                    page_faults_per_sec: p.page_faults_per_sec,
+                    current_memory_priority: p.memory_priority,
+                    stage2_trim,
+                    coldness_score,
+                })
             })
             .collect();
 
         candidates.sort_by(|a, b| {
-            b.working_set_mb
-                .partial_cmp(&a.working_set_mb)
+            b.coldness_score
+                .partial_cmp(&a.coldness_score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        candidates.truncate(MAX_CANDIDATES_PER_TICK);
+        candidates.truncate(budget);
         candidates
     }
 
@@ -93,8 +214,7 @@ impl SmartTrimGovernor {
         excluded_pids: &HashSet<u32>,
         ledger: &mut DecisionLedger,
     ) -> Vec<LedgerEntry> {
-        let alive: HashSet<u32> = snapshot.processes.iter().map(|p| p.pid).collect();
-        self.last_trimmed_ms.retain(|pid, _| alive.contains(pid));
+        self.observe(snapshot, config);
 
         let candidates = self.select_candidates(snapshot, config, excluded_pids);
         let mut entries = Vec::new();
@@ -419,5 +539,78 @@ mod tests {
         let cands2 = st.select_candidates(&snap_later, &cfg, &excluded);
         assert_eq!(cands2.len(), 1);
         assert!(cands2[0].stage2_trim); // 86 >= 80 + 5 -> Stage 2 active
+    }
+
+    #[test]
+    fn memory_fit_deprioritizes_churning_apps_and_prefers_stagnant_bloat() {
+        let mut st = SmartTrimGovernor::new();
+        let cfg = default_config();
+        let excluded = HashSet::new();
+
+        // PID 60 fluctuates wildly in working set (active heap churn) while PID 70 sits flat & cold.
+        for i in 0..4u64 {
+            let churn_ws = if i % 2 == 0 { 900.0 } else { 420.0 };
+            let snap = make_snapshot(
+                100_000 + i * 1_000,
+                84,
+                vec![
+                    make_proc(60, "churner.exe", churn_ws, 0.5, 0.2, false),
+                    make_proc(70, "stagnant.exe", 500.0, 0.0, 0.0, false),
+                    make_proc(80, "slightly_warm.exe", 550.0, 3.5, 0.1, false),
+                ],
+            );
+            st.observe(&snap, &cfg);
+        }
+
+        let eval_snap = make_snapshot(
+            105_000,
+            84,
+            vec![
+                make_proc(60, "churner.exe", 900.0, 0.5, 0.2, false),
+                make_proc(70, "stagnant.exe", 500.0, 0.0, 0.0, false),
+                make_proc(80, "slightly_warm.exe", 550.0, 3.5, 0.1, false),
+            ],
+        );
+        let cands = st.select_candidates(&eval_snap, &cfg, &excluded);
+        // Churner (MAD/EMA > 15%) is filtered out; stagnant 500 MB (0 faults) outranks slightly_warm 550 MB (3.5 faults).
+        assert!(!cands.iter().any(|c| c.pid == 60));
+        assert_eq!(cands[0].pid, 70);
+    }
+
+    #[test]
+    fn pi_controller_scales_budget_and_backs_off_on_refault_stalls() {
+        let mut st = SmartTrimGovernor::new();
+        let cfg = default_config(); // pressure = 80
+        let excluded = HashSet::new();
+
+        let make_five_cold = |ts: u64, load: u32| {
+            make_snapshot(
+                ts,
+                load,
+                (1..=5)
+                    .map(|i| make_proc(100 + i, "cold.exe", 400.0 + i as f64 * 20.0, 0.0, 0.0, false))
+                    .collect(),
+            )
+        };
+
+        // Sustained high pressure builds PI integral -> budget scales up to 4 and unlocks Stage 2.
+        for i in 0..12u64 {
+            let s = make_five_cold(10_000 + i * 1_000, 88);
+            st.observe(&s, &cfg);
+        }
+        let cands = st.select_candidates(&make_five_cold(25_000, 88), &cfg, &excluded);
+        assert_eq!(cands.len(), 4);
+        assert!(cands[0].stage2_trim);
+
+        // Simulate recently-trimmed PID refaulting heavily -> TMO refault backoff pauses trimming!
+        st.last_trimmed_ms.insert(101, 25_000);
+        for i in 0..2u64 {
+            let mut s = make_five_cold(26_000 + i * 1_000, 88);
+            s.processes[0].page_faults_per_sec = 40.0;
+            st.observe(&s, &cfg);
+        }
+        assert!(st
+            .select_candidates(&make_five_cold(28_000, 88), &cfg, &excluded)
+            .is_empty());
     }
 }

@@ -29,7 +29,7 @@ use crate::sys::process_ctl::{
 use crate::sys::safety::is_protected_process;
 use crate::sys::telemetry::TelemetryCollector;
 use crate::sys::theme::{apply_window_backdrop, read_windows_theme};
-use crate::sys::topology::discover_topology;
+use crate::sys::topology::{discover_topology, resolve_cpu_set_preset};
 use crate::sys::types::{
     ArbiterConfig, CalibrationAnswers, CalibrationApplyResult, CalibrationBlueprint,
     DnsBenchmarkResult, HardwareTopology, LedgerEntry, NicAdvancedState, PrivilegeStatus,
@@ -61,6 +61,8 @@ pub struct ArbiterEngine {
     privileges: PrivilegeStatus,
     inner: Mutex<EngineInner>,
     running: AtomicBool,
+    ui_active: AtomicBool,
+    explicit_quit: AtomicBool,
 }
 
 impl Default for ArbiterEngine {
@@ -87,12 +89,18 @@ impl ArbiterEngine {
         let mut energy = EnergyGovernor::new();
         energy.record_manual_keep_awake(config.keep_awake);
 
+        let mut probalance = ProBalanceGovernor::new();
+        let e_core_sets = resolve_cpu_set_preset(&topology, "eCores");
+        if !e_core_sets.is_empty() {
+            probalance.set_e_core_sets(e_core_sets);
+        }
+
         let inner = EngineInner {
             config,
             collector,
             latest_snapshot,
             ledger: DecisionLedger::new(),
-            probalance: ProBalanceGovernor::new(),
+            probalance,
             smart_trim: SmartTrimGovernor::new(),
             energy,
             rules: RuleEngine::new(),
@@ -105,7 +113,25 @@ impl ArbiterEngine {
             privileges,
             inner: Mutex::new(inner),
             running: AtomicBool::new(true),
+            ui_active: AtomicBool::new(true),
+            explicit_quit: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_ui_active(&self, active: bool) {
+        self.ui_active.store(active, Ordering::SeqCst);
+    }
+
+    pub fn is_ui_active(&self) -> bool {
+        self.ui_active.load(Ordering::Relaxed)
+    }
+
+    pub fn request_explicit_quit(&self) {
+        self.explicit_quit.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_explicit_quit(&self) -> bool {
+        self.explicit_quit.load(Ordering::SeqCst)
     }
 
     pub fn topology(&self) -> HardwareTopology {
@@ -1531,17 +1557,30 @@ impl ArbiterEngine {
         let _ = std::thread::Builder::new()
             .name("arbiter-governor".to_string())
             .spawn(move || {
+                let mut last_busy = false;
                 while engine.running.load(Ordering::Relaxed) {
-                    let interval_ms = engine
+                    let base_ms = engine
                         .inner
                         .lock()
                         .expect("engine lock poisoned")
                         .config
                         .sample_interval_ms;
 
-                    // Sleep in 200ms slices so shutdown and interval changes remain responsive.
+                    // Adaptive backoff polling: fast when UI is visible or system is under load;
+                    // calm 2.5s cadence in tray/minimized when machine is idle (cuts background CPU).
+                    let ui_visible = engine.is_ui_active();
+                    let interval_ms = if ui_visible || last_busy {
+                        base_ms
+                    } else {
+                        base_ms.max(2500)
+                    };
+
+                    // Sleep in 200ms slices so shutdown or UI wakeup responds promptly.
                     let mut remaining = interval_ms;
                     while remaining > 0 && engine.running.load(Ordering::Relaxed) {
+                        if !ui_visible && engine.is_ui_active() {
+                            break;
+                        }
                         let step = remaining.min(200);
                         std::thread::sleep(Duration::from_millis(step));
                         remaining = remaining.saturating_sub(step);
@@ -1552,14 +1591,20 @@ impl ArbiterEngine {
                     }
 
                     let tick = engine.run_single_tick();
+                    last_busy = tick.snapshot.total_cpu_pct >= 45.0
+                        || tick.snapshot.memory.load_pct >= 78
+                        || tick.snapshot.processes.iter().any(|p| p.restrained_by_probalance);
 
-                    let _ = app_handle.emit("arbiter://telemetry", &tick.snapshot);
-                    for entry in &tick.ledger_entries {
-                        let _ = app_handle.emit("arbiter://ledger", entry);
-                    }
-                    if let Some((theme, effective_dark, material)) = tick.theme_changed {
-                        let _ = app_handle.emit("arbiter://theme", &theme);
-                        apply_backdrop_to_main_window(&app_handle, effective_dark, &material);
+                    // Only serialize & emit JSON telemetry/events over IPC when the UI window is active.
+                    if engine.is_ui_active() {
+                        let _ = app_handle.emit("arbiter://telemetry", &tick.snapshot);
+                        for entry in &tick.ledger_entries {
+                            let _ = app_handle.emit("arbiter://ledger", entry);
+                        }
+                        if let Some((theme, effective_dark, material)) = tick.theme_changed {
+                            let _ = app_handle.emit("arbiter://theme", &theme);
+                            apply_backdrop_to_main_window(&app_handle, effective_dark, &material);
+                        }
                     }
                 }
             });
@@ -1594,6 +1639,9 @@ impl ArbiterEngine {
         // 1. Persistent Process Rules
         let rule_out = rules.evaluate_and_apply(&snapshot, config, &self.topology, jobs, ledger);
         ledger_entries.extend(rule_out.ledger_entries);
+        for proc_entry in &mut snapshot.processes {
+            proc_entry.matched_rule_id = rule_out.matched_rules.get(&proc_entry.pid).cloned();
+        }
 
         // 2. ProBalance 3.0
         let pb_entries =
@@ -1612,7 +1660,6 @@ impl ArbiterEngine {
         for proc_entry in &mut snapshot.processes {
             proc_entry.restrained_by_probalance = probalance.is_restrained(proc_entry.pid);
             proc_entry.cpu_cap_pct = jobs.get_cap(proc_entry.pid);
-            proc_entry.matched_rule_id = rule_out.matched_rules.get(&proc_entry.pid).cloned();
         }
 
         *latest_snapshot = snapshot.clone();

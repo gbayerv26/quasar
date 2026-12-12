@@ -542,6 +542,7 @@ pub fn set_surface_material(
 
 #[tauri::command]
 pub fn quit_app(app: AppHandle, engine: State<'_, Arc<ArbiterEngine>>) -> Result<(), String> {
+    engine.request_explicit_quit();
     engine.shutdown();
     app.exit(0);
     Ok(())

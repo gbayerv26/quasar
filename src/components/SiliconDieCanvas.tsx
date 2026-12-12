@@ -24,6 +24,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, 
 import * as THREE from "three";
 import type { CoreTelemetry, HardwareTopology, LogicalCoreInfo, TelemetrySnapshot } from "../types/arbiter";
 import { clamp, cx, fmtMhz, fmtPct } from "../lib/format";
+import { windowControls } from "../lib/tauri";
 
 export type DieCameraPreset = "hero" | "top" | "horizon";
 
@@ -1259,10 +1260,11 @@ export default function SiliconDieCanvas(props: SiliconDieCanvasProps): JSX.Elem
     const motionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reducedMotion = motionMq.matches;
     let rafId = 0;
+    let timerId = 0;
     let lastTs = 0;
-    let lastRenderTs = 0;
     let elapsed = 0;
     let isRunning = false;
+    let hostRenderActive = true;
 
     const renderFrame = (dt: number) => {
       const camDamp = reducedMotion ? 1.0 : 1 - Math.exp(-dt * 7.2);
@@ -1281,57 +1283,70 @@ export default function SiliconDieCanvas(props: SiliconDieCanvasProps): JSX.Elem
     };
 
     const stopLoop = () => {
+      if (timerId) {
+        window.clearTimeout(timerId);
+        timerId = 0;
+      }
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
       isRunning = false;
       lastTs = 0;
-      lastRenderTs = 0;
+    };
+
+    const scheduleNext = (delayMs: number) => {
+      if (!isRunning || document.hidden || !hostRenderActive || props.paused || reducedMotion) return;
+      if (delayMs <= 4) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        timerId = window.setTimeout(() => {
+          timerId = 0;
+          if (isRunning && !document.hidden && hostRenderActive && !props.paused && !reducedMotion) {
+            rafId = requestAnimationFrame(tick);
+          }
+        }, Math.round(delayMs));
+      }
     };
 
     const tick = (ts: number) => {
       rafId = 0;
-      if (document.hidden || props.paused || reducedMotion) {
+      if (document.hidden || !hostRenderActive || props.paused || reducedMotion) {
         isRunning = false;
         return;
       }
       const onBattery = props.snap?.power?.onAcPower === false;
       const unfocused = !document.hasFocus();
-      const minIntervalMs = unfocused ? 100.0 : onBattery ? 50.0 : 33.0;
-      if (lastRenderTs > 0 && ts - lastRenderTs < minIntervalMs) {
-        rafId = requestAnimationFrame(tick);
-        return;
-      }
-      const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+      const minIntervalMs = isDragging ? 16.0 : unfocused ? 100.0 : onBattery ? 50.0 : 33.0;
+      const dt = lastTs ? Math.min(0.08, (ts - lastTs) / 1000) : 0.033;
       lastTs = ts;
-      lastRenderTs = ts;
       elapsed += dt;
+      const t0 = performance.now();
       renderFrame(dt);
-      rafId = requestAnimationFrame(tick);
+      const spentMs = performance.now() - t0;
+      scheduleNext(Math.max(0, minIntervalMs - spentMs - 2));
     };
 
     const requestOneFrame = () => {
-      if (document.hidden) return;
+      if (document.hidden || !hostRenderActive) return;
       if (!isRunning && !rafId) {
         rafId = requestAnimationFrame(() => {
           rafId = 0;
-          if (!document.hidden) renderFrame(0.033);
+          if (!document.hidden && hostRenderActive) renderFrame(0.033);
         });
       }
     };
     requestOneFrameFn = requestOneFrame;
 
     const updateLoopState = () => {
-      const shouldRun = !document.hidden && !props.paused && !reducedMotion;
+      const shouldRun = !document.hidden && hostRenderActive && !props.paused && !reducedMotion;
       if (shouldRun && !isRunning) {
         isRunning = true;
         lastTs = 0;
-        lastRenderTs = 0;
         rafId = requestAnimationFrame(tick);
       } else if (!shouldRun) {
         stopLoop();
-        if (dirtyFrame && !document.hidden) {
+        if (dirtyFrame && !document.hidden && hostRenderActive) {
           dirtyFrame = false;
           requestOneFrame();
         }
@@ -1430,6 +1445,10 @@ export default function SiliconDieCanvas(props: SiliconDieCanvasProps): JSX.Elem
       reducedMotion = ev.matches;
       updateLoopState();
     };
+    const unlistenRenderActive = windowControls.onRenderActive((active) => {
+      hostRenderActive = active;
+      updateLoopState();
+    });
 
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
@@ -1444,6 +1463,7 @@ export default function SiliconDieCanvas(props: SiliconDieCanvasProps): JSX.Elem
     updateLoopState();
 
     onCleanup(() => {
+      unlistenRenderActive();
       stopLoop();
       ro.disconnect();
       canvas.removeEventListener("pointerdown", onPointerDown);

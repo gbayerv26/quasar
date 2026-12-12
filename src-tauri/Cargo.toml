@@ -1,6 +1,6 @@
 [package]
 name = "quasar"
-version = "1.0.0"
+version = "1.1.0"
 description = "Quasar — Adaptive Windows 11 Hardware, Storage, Network & Process Governor"
 authors = ["Quasar Contributors"]
 edition = "2021"

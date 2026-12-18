@@ -2,7 +2,8 @@
 
 use egui::{Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke, Ui, Vec2};
 
-use crate::app::{QuasarApp, ToastKind, ViewId};
+use crate::app::{QuasarApp, ToastKind, UpdateStatus, ViewId};
+use crate::sys::updater::CURRENT_VERSION;
 use crate::ui::format::{fmt_kb_s, fmt_mb, fmt_pct};
 use crate::ui::theme::{parse_hex_rgb, QuasarTheme, SurfaceMaterial, Tone, ACCENT_PRESETS};
 use crate::ui::widgets::{
@@ -522,6 +523,54 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
             },
         );
 
+        let upd_status = app.update_status.clone();
+        let upd_busy = app.is_busy("update_check") || app.is_busy("update_apply");
+        setting_row(
+            ui,
+            theme,
+            "Automatic GitHub Updates (On Open & Startup)",
+            "Checks GitHub Releases every time Quasar opens or starts with Windows, verifies SHA-256, swaps the binary atomically, and relaunches.",
+            |ui| {
+                help_tip(
+                    ui,
+                    theme,
+                    "Works identically for both Installed and Portable builds. Downloads strictly over HTTPS from GitHub Releases and refuses to install unless SHA-256 matches 100%.",
+                );
+                match &upd_status {
+                    UpdateStatus::Checking => badge(ui, theme, "Checking...", Tone::Info, false),
+                    UpdateStatus::UpToDate => badge(ui, theme, &format!("Up to date · v{CURRENT_VERSION}"), Tone::Ok, true),
+                    UpdateStatus::Available(info) => badge(ui, theme, &format!("v{} ready", info.version), Tone::Accent, true),
+                    UpdateStatus::Applying(v) => badge(ui, theme, &format!("Updating v{v}..."), Tone::Accent, true),
+                    UpdateStatus::Error(_) => badge(ui, theme, "Check failed", Tone::Warn, false),
+                    UpdateStatus::Idle => badge(ui, theme, &format!("v{CURRENT_VERSION}"), Tone::Neutral, false),
+                }
+            },
+            |ui| {
+                if toggle_switch(ui, theme, &mut cfg.auto_update_enabled, true) {
+                    dirty = true;
+                }
+                if let UpdateStatus::Available(info) = upd_status.clone() {
+                    if ui
+                        .add_enabled_ui(!upd_busy, |ui| {
+                            btn_primary_sm(ui, theme, &format!("Install v{}", info.version))
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        app.apply_available_update(info);
+                    }
+                } else if ui
+                    .add_enabled_ui(!upd_busy, |ui| {
+                        btn_sm(ui, theme, if upd_busy { "Checking..." } else { "Check Now" })
+                    })
+                    .inner
+                    .clicked()
+                {
+                    app.check_for_updates(true, cfg.auto_update_enabled);
+                }
+            },
+        );
+
         if dirty {
             app.update_config(cfg);
         } else if live_preview {
@@ -619,7 +668,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
             ui.add_space(12.0);
             ui.label(
                 RichText::new(format!(
-                    "Quasar v3.0.0 — 100% Pure Rust Native Windows 11 Governor · {}",
+                    "Quasar v{CURRENT_VERSION} — 100% Pure Rust Native Windows 11 Governor · {}",
                     app.topology.os_version
                 ))
                 .size(11.0)

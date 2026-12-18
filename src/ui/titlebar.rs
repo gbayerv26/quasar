@@ -5,7 +5,7 @@ use egui::{
     Stroke, Ui, Vec2, ViewportCommand,
 };
 
-use crate::app::{QuasarApp, ViewId};
+use crate::app::{QuasarApp, UpdateStatus, ViewId};
 use crate::ui::icons::{paint_icon, Icon};
 use crate::ui::theme::{load_tone, parse_hex_rgb, QuasarTheme, SurfaceMaterial, Tone, ACCENT_PRESETS};
 use crate::ui::widgets::{btn_danger, btn_ghost, btn_glass_pill, btn_primary_sm, eyebrow, popover_card, quasar_logo};
@@ -134,6 +134,29 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
             if btn_glass_pill(ui, theme, Some(Icon::Alert), &dpc_lbl, Tone::Warn).clicked() {
                 app.navigate(ViewId::Lab);
             }
+        }
+
+        // Subtle live Update Pill (shown only when an update is available or installing)
+        match app.update_status.clone() {
+            UpdateStatus::Applying(ver) => {
+                let _ = btn_glass_pill(
+                    ui,
+                    theme,
+                    Some(Icon::Sparkle),
+                    &format!("Updating v{ver}..."),
+                    Tone::Accent,
+                );
+            }
+            UpdateStatus::Available(info) => {
+                let lbl = format!("Update v{}", info.version);
+                if btn_glass_pill(ui, theme, Some(Icon::Sparkle), &lbl, Tone::Accent)
+                    .on_hover_text("Click to download, verify SHA-256, and update Quasar now")
+                    .clicked()
+                {
+                    app.apply_available_update(info);
+                }
+            }
+            _ => {}
         }
     });
 

@@ -6,13 +6,14 @@
 
   <p>
     <a href="https://github.com/gbayerv26/quasar/releases/latest">
-      <img src="https://img.shields.io/badge/Download-v3.0.0%20Setup%20%26%20Portable-0ea5e9?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Quasar v3.0.0" />
+      <img src="https://img.shields.io/badge/Download-v3.1.0%20Setup%20%26%20Portable-0ea5e9?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Quasar v3.1.0" />
     </a>
   </p>
 
   <p>
     <img src="https://img.shields.io/badge/100%25%20Pure%20Rust-Native%20DX12%20%7C%20Zero%20WebView-f97316?style=flat-square&logo=rust&logoColor=white" alt="100% Pure Rust" />
-    <img src="https://img.shields.io/badge/New%20in%20v3.0-PCIe%20MSI--X%20%26%20IRQ%20Steering-38bdf8?style=flat-square" alt="PCIe MSI-X & IRQ Steering" />
+    <img src="https://img.shields.io/badge/New%20in%20v3.1-SHA--256%20Auto--Updater-38bdf8?style=flat-square" alt="SHA-256 Auto-Updater" />
+    <img src="https://img.shields.io/badge/PCIe%20MSI--X-Smart%20IRQ%20Steering-06b6d4?style=flat-square" alt="PCIe MSI-X & IRQ Steering" />
     <img src="https://img.shields.io/badge/Safety-100%25%20Ring--3%20(Zero%20Drivers)-22c55e?style=flat-square" alt="100% Ring-3 Safe" />
     <img src="https://img.shields.io/badge/Privacy-Zero%20Telemetry-8b5cf6?style=flat-square" alt="Zero Telemetry" />
     <img src="https://img.shields.io/badge/License-MIT-94a3b8?style=flat-square" alt="MIT License" />
@@ -20,7 +21,7 @@
 
   <p>
     <a href="#visual-tour">Screenshots</a> ·
-    <a href="#get-quasar-v300">Download</a> ·
+    <a href="#get-quasar-v310">Download</a> ·
     <a href="#the-research-behind-quasar">The Research</a> ·
     <a href="docs/USER_GUIDE.md">User Guide</a> ·
     <a href="docs/HOW_QUASAR_WORKS.md">How It Works</a> ·
@@ -31,9 +32,9 @@
 ---
 
 <p align="center">
-  <img src="docs/assets/quasar-cockpit.png" alt="Quasar v3.0.0 Orbital Singularity Cockpit with iOS Liquid Glass" width="100%" />
+  <img src="docs/assets/quasar-showcase.webp" alt="Quasar v3.1.0 Live Showcase — Standard Mode iOS Liquid Glass Cockpit, Quick Tune, 3D CPU Micro-Die, PCIe MSI-X Interrupts, Energy & Settings" width="100%" />
   <br />
-  <sub><strong>Standard Mode Cockpit:</strong> Live relativistic Orbital Singularity, 5D Telemetry Bulk, and real-time GPU iOS Liquid Glass orbital pods.</sub>
+  <sub><strong>Live in Action (12.8s Loop):</strong> Standard Mode Orbital Singularity with GPU iOS Liquid Glass → Quick Tune Popover → 3D Silicon Micro-Die (live orbit) → Pro Mode PCIe MSI-X &amp; Core-0 DPC/ISR Chart → Energy &amp; Hardware EPP → Settings &amp; Auto-Updater.</sub>
 </p>
 
 ## Why Quasar Exists
@@ -92,16 +93,16 @@ Flip from the calm Standard cockpit into an 11-view Pro Mode workbench with virt
 
 ---
 
-## Get Quasar v3.0.0
+## Get Quasar v3.1.0
 
-Choose whichever fits your workflow — **both** editions include silent, zero-UAC automatic startup on every Windows login (AC power and battery):
+Choose whichever fits your workflow — **both** editions include silent, zero-UAC Windows startup (AC & battery) and **automatic SHA-256 verified self-updates** from GitHub Releases every time Quasar opens or boots:
 
-| Edition | Best For | Start with Windows |
+| Edition | Best For | Startup &amp; Auto-Updates |
 | --- | --- | --- |
-| [**Windows Setup Installer**](https://github.com/gbayerv26/quasar/releases/latest) (`Quasar-v3.0.0-Setup.exe`) | Most users — 1-click install to `Program Files`, Start Menu & Desktop shortcuts, clean Windows Uninstall | Enabled automatically during setup (silent tray boot, zero UAC prompts) |
-| [**Standalone Portable**](https://github.com/gbayerv26/quasar/releases/latest) (`Quasar-v3.0.0-Portable.exe`) | USB drives, clean setups, zero installation footprint | Toggle **Settings → Start with Windows** for the exact same silent boot |
+| [**Windows Setup Installer**](https://github.com/gbayerv26/quasar/releases/latest) (`Quasar-v3.1.0-Setup.exe`) | Most users — 1-click install to `Program Files`, Start Menu &amp; Desktop shortcuts, clean Windows Uninstall | Silent tray boot + automatic SHA-256 GitHub self-updates enabled out of the box |
+| [**Standalone Portable**](https://github.com/gbayerv26/quasar/releases/latest) (`Quasar-v3.1.0-Portable.exe`) | USB drives, clean setups, zero installation footprint | Automatic SHA-256 self-updates built in; toggle **Settings → Start with Windows** for silent boot |
 
-> **System Requirements:** Windows 11 (64-bit). Quasar launches with Administrator privileges automatically to unlock full Ring-3 Windows controls without installing any kernel driver.
+> **System Requirements:** Windows 11 (64-bit). Quasar launches with Administrator privileges automatically to unlock full Ring-3 Windows controls without installing any kernel driver. Automatic updates use native Windows WinHTTP + BCrypt SHA-256 verification with an atomic `.old` rollback (toggleable anytime in **Settings**).
 
 ---
 

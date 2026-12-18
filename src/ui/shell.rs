@@ -108,18 +108,28 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                     render_active_view(app, ui, theme);
                 });
         } else {
+            let lab_rect = egui::Rect::from_min_max(
+                body_rect.min,
+                Pos2::new(body_rect.max.x, (body_rect.max.y - 68.0).max(body_rect.min.y + 120.0)),
+            );
+            let mut lab_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(lab_rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
             ScrollArea::vertical()
                 .id_salt("std_lab_scroll")
                 .auto_shrink([false, false])
-                .show(&mut main_ui, |ui| {
+                .show(&mut lab_ui, |ui| {
                     Frame::NONE
                         .inner_margin(Margin {
                             left: 22,
                             right: 22,
-                            top: 16,
-                            bottom: 84,
+                            top: 14,
+                            bottom: 18,
                         })
                         .show(ui, |ui| {
+                            ui.set_width((lab_rect.width() - 56.0).max(320.0));
                             render_active_view(app, ui, theme);
                         });
                 });

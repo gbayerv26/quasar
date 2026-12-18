@@ -61,6 +61,7 @@ There is **no Tauri, no WebView2, no Chromium, no IPC JSON bridge, and no JS/TS/
 | `rfd` | `0.15` | Native Windows Save/Open dialogs (Diagnostics JSON export) |
 | `flate2` | `1` *(optional `installer-embed`)* | Zlib compression/decompression for the pure-Rust Windows Setup Installer (`src/bin/quasar_setup.rs`) |
 | `windows` (`SetupAPI` & `Properties`) | `0.58` | Ring-3 PCIe MSI/MSI-X capability probing (`DEVPKEY_PciDevice_InterruptSupport`, `ALLOC_LOG_CONF`) and `Interrupt Management` registry persistence (`src/sys/interrupts.rs`) |
+| `windows` (`WinHttp` & `Cryptography`) | `0.58` | Native HTTPS GitHub Releases auto-updater + BCrypt SHA-256 digest verification + atomic NTFS binary swap (`src/sys/updater.rs`) |
 | `raw-window-handle` | `0.6` | Extracts raw Win32 `HWND` for DWM Mica/Acrylic & rounded corners |
 | `tray-icon` | `0.28` | Native Windows System Tray icon and context menu (Windows only) |
 | `windows` | `0.58` | Typed Win32 bindings (DWM, DXGI, IP Helper, JobObjects, Memory, Power, Registry, Security, Storage, Threading, Shell, UI) |

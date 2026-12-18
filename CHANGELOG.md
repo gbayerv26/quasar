@@ -2,6 +2,17 @@
 
 All notable changes to **Quasar** are documented here.
 
+## [3.1.0] — Automatic GitHub Self-Updater & Responsive CPU Micro-Die Layout
+
+### Automatic GitHub Self-Updater (`src/sys/updater.rs`)
+- **Zero-Dependency Native WinHTTP + BCrypt SHA-256 Engine:** Checks `https://api.github.com/repos/gbayerv26/quasar/releases/latest` automatically on **every app open and Windows startup** (and on tray wake after 1 hour) using native Windows WinHTTP (`WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`) and Windows CNG BCrypt SHA-256 — zero external HTTP/TLS/crypto crates added.
+- **Strict Security & Atomic Rollback:** Enforces an HTTPS host/path allowlist (`api.github.com/repos/gbayerv26/quasar/`, `github.com/gbayerv26/quasar/`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), verifies the matching `.sha256` digest and PE `MZ` header before touching disk, performs an atomic same-volume swap (`quasar.exe` → `quasar.exe.old` → new `quasar.exe`) with instant rollback on any I/O failure, updates `HKLM\...\Uninstall\Quasar\DisplayVersion` for installed builds, and relaunches seamlessly (preserving `--minimized` on silent boot) before cleaning up `.old` on next launch.
+- **Works Identically on Installed & Portable Builds:** Added an **Automatic GitHub Updates (On Open & Startup)** toggle, live update status readout, and **Check Now / Install** button in **Settings**, plus a live **Update vX.Y.Z** pill in the frameless titlebar.
+
+### CPU Micro-Die Standard Mode Layout Fix
+- **Overflow-Proof 2-Column Topology & Detail Split (`src/ui/views/hardware_lab.rs`):** Replaced width-inflating `egui::Grid` core tiles with exact-size custom-painted tiles and strictly width-clamped `Logical Core Matrix` (57%) and `Selected Processor Telemetry` (43%) cards that stack cleanly below `900px` so the right-hand detail card never clips off-screen.
+- **Responsive 3D Stage Framing & Lucent Dock Clearance (`src/ui/shell.rs`, `src/gpu/silicon_die.rs`):** Dynamically scales the 3D Micro-Die stage height to fit cleanly above Standard Mode's floating bottom Lucent Dock, backs camera presets slightly so the full silicon package + gold SMD capacitors never clip at the bottom edge, and bounds Standard Mode's scroll viewport above the dock so scrolled cards never clash behind the dock glass.
+
 ## [3.0.0] — PCIe MSI-X Direct Interrupts, Smart IRQ Core Steering & Per-Core DPC/ISR Telemetry
 
 ### New Pro Mode Section: Interrupts & PCIe (MSI-X)

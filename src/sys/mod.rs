@@ -17,9 +17,10 @@ pub mod process_ctl;
 pub mod safety;
 pub mod startup;
 pub mod storage;
-pub mod theme;
 pub mod telemetry;
+pub mod theme;
 pub mod topology;
+pub mod updater;
 
 mod nt;
 

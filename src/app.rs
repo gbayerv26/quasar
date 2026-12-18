@@ -15,6 +15,10 @@ use crate::sys::privileges::{
     get_autostart, get_elevated_autostart, relaunch_elevated, set_autostart, set_elevated_autostart,
 };
 use crate::sys::types::*;
+use crate::sys::updater::{
+    check_latest_release, cleanup_previous_update_backup, download_verify_and_apply_update,
+    ReleaseUpdateInfo, UpdateCheckOutcome, CURRENT_VERSION,
+};
 use crate::tray::{SystemTray, TrayAction};
 use crate::ui::charts::ChartDeckState;
 use crate::ui::format::now_ms;
@@ -70,6 +74,17 @@ pub struct TelemetryHistoryPoint {
     pub event_tag: Option<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub enum UpdateStatus {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(ReleaseUpdateInfo),
+    Applying(String),
+    Error(String),
+}
+
 pub enum AppMsg {
     Engine(EngineEvent),
     Tray(TrayAction),
@@ -81,6 +96,12 @@ pub enum AppMsg {
     GraphicsState(SystemGraphicsState),
     StartupItems(Vec<StartupItem>),
     LatencyState(LatencyTuningState),
+    UpdateChecked {
+        result: Result<UpdateCheckOutcome, String>,
+        manual: bool,
+        auto_apply: bool,
+    },
+    UpdateApplied(Result<String, String>),
     DnsBench(Vec<DnsBenchmarkResult>),
     Autostart(bool, bool),
     CalibrationPreview(CalibrationBlueprint),
@@ -410,6 +431,8 @@ pub struct QuasarApp {
     pub dns_results: Vec<DnsBenchmarkResult>,
     pub autostart: bool,
     pub elevated_autostart: bool,
+    pub update_status: UpdateStatus,
+    pub last_update_check: Option<std::time::Instant>,
 
     // UI chrome & navigation state
     pub active_view: ViewId,
@@ -510,7 +533,7 @@ impl QuasarApp {
             energy_ui.epp_dc_draft = dc;
         }
 
-        let app = Self {
+        let mut app = Self {
             engine,
             tx,
             rx,
@@ -538,6 +561,8 @@ impl QuasarApp {
             dns_results: Vec::new(),
             autostart: false,
             elevated_autostart: false,
+            update_status: UpdateStatus::Idle,
+            last_update_check: None,
             active_view: ViewId::Deck,
             force_wizard: false,
             palette_open: false,
@@ -568,10 +593,25 @@ impl QuasarApp {
             wizard_ui,
         };
 
+        // Clean up any `.old` executable left over from a previous self-update.
+        cleanup_previous_update_backup();
+        if let Some(prev) = std::env::args()
+            .find_map(|a| a.strip_prefix("--updated-from=").map(str::to_string))
+        {
+            app.push_toast(
+                ToastKind::Success,
+                format!("Updated to Quasar v{CURRENT_VERSION}"),
+                Some(format!("Upgraded cleanly from v{prev}.")),
+            );
+        }
+
         // Kick off non-blocking initial async fetches (power plans, TCP stack, NIC, graphics)
         app.refresh_power_plans();
         app.refresh_network();
         app.refresh_graphics();
+        if app.config.auto_update_enabled {
+            app.check_for_updates(false, true);
+        }
 
         if start_hidden {
             cc.egui_ctx.send_viewport_cmd(ViewportCommand::Visible(false));
@@ -793,6 +833,13 @@ impl QuasarApp {
         self.ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         self.ctx.send_viewport_cmd(ViewportCommand::Focus);
         apply_backdrop_to_hwnd(self.hwnd, self.is_dark(), &self.config.surface_material);
+        // Re-check GitHub releases when opening from tray if >1 hour has passed since last check.
+        let stale = self
+            .last_update_check
+            .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(3600));
+        if self.config.auto_update_enabled && stale {
+            self.check_for_updates(false, true);
+        }
     }
 
     pub fn quit_completely(&mut self) {
@@ -930,6 +977,42 @@ impl QuasarApp {
     pub fn set_usb_selective_suspend(&mut self, enabled: bool, on_ac: bool) {
         self.spawn_action(Some("irq_usb"), false, PostRefresh::Interrupts, move |eng| {
             eng.set_usb_selective_suspend(enabled, on_ac).1
+        });
+    }
+
+    pub fn check_for_updates(&mut self, manual: bool, auto_apply: bool) {
+        if self.is_busy("update_check") || self.is_busy("update_apply") {
+            return;
+        }
+        self.busy_keys.insert("update_check".into());
+        self.update_status = UpdateStatus::Checking;
+        self.last_update_check = Some(std::time::Instant::now());
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let result = check_latest_release();
+            let _ = tx.send(AppMsg::UpdateChecked {
+                result,
+                manual,
+                auto_apply,
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn apply_available_update(&mut self, info: ReleaseUpdateInfo) {
+        if self.is_busy("update_apply") {
+            return;
+        }
+        self.busy_keys.insert("update_apply".into());
+        self.update_status = UpdateStatus::Applying(info.version.clone());
+        let relaunch_minimized = self.window_hidden;
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let result = download_verify_and_apply_update(&info, relaunch_minimized);
+            let _ = tx.send(AppMsg::UpdateApplied(result));
+            ctx.request_repaint();
         });
     }
 
@@ -1290,6 +1373,62 @@ impl QuasarApp {
                     self.busy_keys.remove("irq_refresh");
                     self.latency_state = Some(st);
                 }
+                AppMsg::UpdateChecked {
+                    result,
+                    manual,
+                    auto_apply,
+                } => {
+                    self.busy_keys.remove("update_check");
+                    match result {
+                        Ok(UpdateCheckOutcome::UpToDate { current }) => {
+                            self.update_status = UpdateStatus::UpToDate;
+                            if manual {
+                                self.push_toast(
+                                    ToastKind::Info,
+                                    format!("Quasar v{current} is up to date"),
+                                    None,
+                                );
+                            }
+                        }
+                        Ok(UpdateCheckOutcome::UpdateAvailable(info)) => {
+                            let ver = info.version.clone();
+                            if auto_apply && self.config.auto_update_enabled {
+                                self.push_toast(
+                                    ToastKind::Info,
+                                    format!("Updating to Quasar v{ver}..."),
+                                    Some("Downloading & verifying SHA-256 from GitHub Releases.".into()),
+                                );
+                                self.apply_available_update(info);
+                            } else {
+                                self.update_status = UpdateStatus::Available(info);
+                                self.push_toast(
+                                    ToastKind::Info,
+                                    format!("Quasar v{ver} is available"),
+                                    Some("Click the update pill or Settings to install.".into()),
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            self.update_status = UpdateStatus::Error(e.clone());
+                            if manual {
+                                self.push_toast(ToastKind::Error, "Update check failed", Some(e));
+                            }
+                        }
+                    }
+                }
+                AppMsg::UpdateApplied(res) => {
+                    self.busy_keys.remove("update_apply");
+                    match res {
+                        Ok(_msg) => {
+                            // Updated binary has already been verified, swapped, and spawned; exit cleanly.
+                            self.quit_completely();
+                        }
+                        Err(e) => {
+                            self.update_status = UpdateStatus::Error(e.clone());
+                            self.push_toast(ToastKind::Error, "Auto-update failed", Some(e));
+                        }
+                    }
+                }
                 AppMsg::DnsBench(res) => {
                     self.busy_keys.remove("dns_bench");
                     if let Some(best) = res.iter().find(|r| r.recommended).or_else(|| res.first()) {
@@ -1454,7 +1593,7 @@ impl QuasarApp {
 
     pub fn build_diagnostics_json(&self) -> String {
         let val = serde_json::json!({
-            "app": "Quasar v3.0.0 (100% Pure Rust)",
+            "app": format!("Quasar v{CURRENT_VERSION} (100% Pure Rust)"),
             "generatedAtMs": now_ms(),
             "topology": &self.topology,
             "privilege": &self.privilege,

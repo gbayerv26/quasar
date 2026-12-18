@@ -121,7 +121,7 @@ Click the **sliders icon** in the bottom dock to open Quick Tune without leaving
 ### 10. Settings *(Pro Mode)*
 - **Ring-3 Privilege Matrix & Silent Auto-Elevate:** Shows which privileges are granted and lets you toggle **Auto-Elevate at Login (Zero UAC Prompts)**.
 - **Appearance & Dark Obsidian Liquid Glass:** Choose surface material (`iOS Liquid Glass`, `Obsidian Glass`, `Mica`, `Solid`), theme mode (`Follow Windows`, `Dark Obsidian`, `Light Frost`), 6 accent swatches (`Windows`, `Cyber Cyan`, `Cobalt`, `Emerald`, `Plasma Violet`, `Solar Amber`), and toggle Pro Mode.
-- **ProBalance 3.5 & Governor Tuning:** Sliders and toggles for every governor default, telemetry sample interval (`500 ms`, `1.0 s`, `2.0 s`, `3.0 s`), **Start with Windows**, and **Start Minimized to System Tray**.
+- **ProBalance 3.5 & Governor Tuning:** Sliders and toggles for every governor default, telemetry sample interval (`500 ms`, `1.0 s`, `2.0 s`, `3.0 s`), **Start with Windows**, **Start Minimized to System Tray**, and **Automatic GitHub Updates (On Open & Startup)** with manual **Check Now** / **Install** controls (SHA-256 verified, works identically on both Installed and Portable builds).
 - **Quasar Self-Efficiency Monitor:** Live CPU %, RAM MB, and PC Vitality score, plus **Copy Diagnostics JSON** and **Export Diagnostics JSON**.
 - **Global Safety Recovery:** Two-step **Restore Windows Defaults** button.
 

@@ -37,9 +37,9 @@ pub enum DieCameraPreset {
 impl DieCameraPreset {
     fn target(self) -> (f32, f32, f32, f32) {
         match self {
-            Self::Top => (0.0, 0.14, 9.8, 0.05),
-            Self::Horizon => (0.44, 1.24, 8.6, 0.18),
-            Self::Hero => (0.56, 0.88, 9.1, 0.12),
+            Self::Top => (0.0, 0.14, 10.8, 0.05),
+            Self::Horizon => (0.44, 1.24, 9.6, 0.18),
+            Self::Hero => (0.56, 0.88, 10.4, 0.12),
         }
     }
 }

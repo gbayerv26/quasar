@@ -257,6 +257,8 @@ pub struct ArbiterConfig {
     pub acoustics_bias: u8,
     #[serde(default = "enabled")]
     pub call_aware_probalance: bool,
+    #[serde(default = "enabled")]
+    pub auto_update_enabled: bool,
 }
 
 pub(crate) fn default_surface_material() -> String {
@@ -315,6 +317,7 @@ impl Default for ArbiterConfig {
             persona: default_persona(),
             acoustics_bias: default_acoustics_bias(),
             call_aware_probalance: true,
+            auto_update_enabled: true,
         }
     }
 }

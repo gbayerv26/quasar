@@ -1,6 +1,6 @@
 [package]
 name = "quasar"
-version = "3.0.0"
+version = "3.1.0"
 description = "Quasar — 100% Pure Rust Adaptive Windows 11 Hardware, Storage, Network & Process Governor"
 authors = ["Quasar Contributors"]
 edition = "2021"
@@ -48,8 +48,10 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinHttp",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Storage_FileSystem",

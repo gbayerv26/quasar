@@ -300,7 +300,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                         glass_well(ui, theme, 9, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(if e.success { "✓" } else { "✕" })
+                                    RichText::new(if e.success { "✓" } else { "×" })
                                         .size(13.0)
                                         .strong()
                                         .color(if e.success { theme.ok } else { theme.danger }),

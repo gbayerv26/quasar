@@ -250,6 +250,84 @@ pub fn set_power_overlay(overlay: &str) -> Result<String, String> {
     Ok(format!("Windows 11 power overlay -> {overlay}"))
 }
 
+// PCI Express Link State Power Management (ASPM) & USB Selective Suspend GUIDs.
+const GUID_SUB_PCIEXPRESS: GUID = GUID::from_u128(0x501a4d13_42af_4429_9fd1_a8218c268e20);
+const GUID_PCIEXPRESS_ASPM: GUID = GUID::from_u128(0xee12f906_d277_404b_b6da_e5fa1a576df5);
+const GUID_SUB_USB: GUID = GUID::from_u128(0x2a737441_1930_4402_8d77_b2bebba308a3);
+const GUID_USB_SELECTIVE_SUSPEND: GUID = GUID::from_u128(0x48e6b7a6_50f5_4782_a5d4_53bb8f07e226);
+
+fn read_power_index_pair(sub: &GUID, setting: &GUID) -> (Option<u32>, Option<u32>) {
+    let Some(scheme) = active_scheme_guid() else {
+        return (None, None);
+    };
+    let (mut ac, mut dc) = (0u32, 0u32);
+    // SAFETY: valid GUID pointers and out-buffers.
+    let ac_ok = unsafe { PowerReadACValueIndex(None, Some(&scheme), Some(sub), Some(setting), &mut ac) }
+        .is_ok();
+    let dc_ok = unsafe { PowerReadDCValueIndex(None, Some(&scheme), Some(sub), Some(setting), &mut dc) } == 0;
+    (ac_ok.then_some(ac), dc_ok.then_some(dc))
+}
+
+fn write_power_index(sub: &GUID, setting: &GUID, val: u32, on_ac: bool, label: &str) -> Result<String, String> {
+    let scheme = active_scheme_guid().ok_or_else(|| "Could not determine active power scheme".to_string())?;
+    let rc = if on_ac {
+        // SAFETY: valid GUID pointers.
+        unsafe { PowerWriteACValueIndex(None, &scheme, Some(sub), Some(setting), val) }.0
+    } else {
+        unsafe { PowerWriteDCValueIndex(None, &scheme, Some(sub), Some(setting), val) }
+    };
+    if rc != 0 {
+        return Err(format!("Writing {label} failed (Win32 error {rc})"));
+    }
+    // Re-apply active scheme so the kernel picks up the new index immediately.
+    // SAFETY: valid GUID pointer.
+    let _ = unsafe { PowerSetActiveScheme(None, Some(&scheme)) };
+    Ok(format!("{label} ({}) -> {val}", if on_ac { "AC" } else { "DC" }))
+}
+
+/// Read PCIe Link State Power Management (ASPM) `(ac, dc)` where `0 = Off`, `1 = Moderate`, `2 = Maximum`.
+pub fn get_pcie_aspm() -> (Option<u32>, Option<u32>) {
+    let (ac, dc) = read_power_index_pair(&GUID_SUB_PCIEXPRESS, &GUID_PCIEXPRESS_ASPM);
+    (ac.map(|v| v.min(2)), dc.map(|v| v.min(2)))
+}
+
+/// Set PCIe ASPM (`0 = Off`, `1 = Moderate`, `2 = Maximum`).
+pub fn set_pcie_aspm(mode: u32, on_ac: bool) -> Result<String, String> {
+    let m = mode.min(2);
+    let mode_lbl = match m {
+        0 => "Off (Lowest Latency)",
+        1 => "Moderate Power Savings",
+        _ => "Maximum Power Savings",
+    };
+    write_power_index(&GUID_SUB_PCIEXPRESS, &GUID_PCIEXPRESS_ASPM, m, on_ac, "PCIe ASPM")?;
+    Ok(format!(
+        "PCIe Link State Power Management ({}) -> {mode_lbl}",
+        if on_ac { "AC" } else { "DC" }
+    ))
+}
+
+/// Read USB Selective Suspend `(ac, dc)` where `true = Enabled`, `false = Disabled`.
+pub fn get_usb_selective_suspend() -> (Option<bool>, Option<bool>) {
+    let (ac, dc) = read_power_index_pair(&GUID_SUB_USB, &GUID_USB_SELECTIVE_SUSPEND);
+    (ac.map(|v| v != 0), dc.map(|v| v != 0))
+}
+
+/// Set USB Selective Suspend (`false = Disabled / Lowest HID latency`, `true = Enabled`).
+pub fn set_usb_selective_suspend(enabled: bool, on_ac: bool) -> Result<String, String> {
+    write_power_index(
+        &GUID_SUB_USB,
+        &GUID_USB_SELECTIVE_SUSPEND,
+        if enabled { 1 } else { 0 },
+        on_ac,
+        "USB Selective Suspend",
+    )?;
+    Ok(format!(
+        "USB Selective Suspend ({}) -> {}",
+        if on_ac { "AC" } else { "DC" },
+        if enabled { "Enabled" } else { "Disabled" }
+    ))
+}
+
 pub fn set_epp_value(value: u32, on_ac: bool) -> Result<String, String> {
     let val = value.min(100);
     let scheme = active_scheme_guid().ok_or_else(|| "Could not determine active power scheme".to_string())?;

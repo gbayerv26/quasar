@@ -377,7 +377,7 @@ fn show_singularity_stage(
                                 .color(theme.accent_text),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if btn_ghost(ui, theme, "✕").clicked() {
+                            if btn_ghost(ui, theme, "×").clicked() {
                                 app.legend_open = false;
                             }
                         });

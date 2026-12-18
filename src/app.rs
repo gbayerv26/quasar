@@ -28,6 +28,7 @@ pub enum ViewId {
     Deck,
     Lab,
     Processes,
+    Interrupts,
     Memory,
     Storage,
     Network,
@@ -79,6 +80,7 @@ pub enum AppMsg {
     QosPolicies(Vec<QosPolicyInfo>),
     GraphicsState(SystemGraphicsState),
     StartupItems(Vec<StartupItem>),
+    LatencyState(LatencyTuningState),
     DnsBench(Vec<DnsBenchmarkResult>),
     Autostart(bool, bool),
     CalibrationPreview(CalibrationBlueprint),
@@ -107,6 +109,7 @@ pub enum PostRefresh {
     Storage,
     Graphics,
     Startup,
+    Interrupts,
     Ledger,
     Config,
 }
@@ -306,6 +309,45 @@ impl Default for SettingsUiState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IrqFilter {
+    All,
+    Gpu,
+    Usb,
+    Network,
+    Audio,
+    Storage,
+    LegacyOnly,
+}
+
+pub struct InterruptsUiState {
+    pub loaded_once: bool,
+    pub search: String,
+    pub filter: IrqFilter,
+    pub show_locked: bool,
+    pub selected_instance_id: Option<String>,
+    pub draft_instance_id: Option<String>,
+    pub draft_mask: u64,
+    pub preview_open: bool,
+    pub confirm_revert_all: bool,
+}
+
+impl Default for InterruptsUiState {
+    fn default() -> Self {
+        Self {
+            loaded_once: false,
+            search: String::new(),
+            filter: IrqFilter::All,
+            show_locked: false,
+            selected_instance_id: None,
+            draft_instance_id: None,
+            draft_mask: 0,
+            preview_open: false,
+            confirm_revert_all: false,
+        }
+    }
+}
+
 pub struct WizardUiState {
     pub step: u8,
     pub persona: String,
@@ -362,6 +404,7 @@ pub struct QuasarApp {
     pub qos_policies: Vec<QosPolicyInfo>,
     pub graphics_state: Option<SystemGraphicsState>,
     pub startup_items: Vec<StartupItem>,
+    pub latency_state: Option<LatencyTuningState>,
     pub ledger: Vec<LedgerEntry>,
     pub history: VecDeque<TelemetryHistoryPoint>,
     pub dns_results: Vec<DnsBenchmarkResult>,
@@ -390,6 +433,7 @@ pub struct QuasarApp {
     pub charts: ChartDeckState,
     pub selected_core_id: Option<u32>,
     pub processes_ui: ProcessesUiState,
+    pub interrupts_ui: InterruptsUiState,
     pub memory_ui: MemoryUiState,
     pub storage_ui: StorageUiState,
     pub network_ui: NetworkUiState,
@@ -488,6 +532,7 @@ impl QuasarApp {
             qos_policies: Vec::new(),
             graphics_state: None,
             startup_items: Vec::new(),
+            latency_state: None,
             ledger,
             history,
             dns_results: Vec::new(),
@@ -512,6 +557,7 @@ impl QuasarApp {
             charts: ChartDeckState::default(),
             selected_core_id,
             processes_ui: ProcessesUiState::default(),
+            interrupts_ui: InterruptsUiState::default(),
             memory_ui: MemoryUiState::default(),
             storage_ui: StorageUiState::default(),
             network_ui: NetworkUiState::default(),
@@ -842,6 +888,48 @@ impl QuasarApp {
             let gfx = eng.get_graphics_state();
             let _ = tx.send(AppMsg::GraphicsState(gfx));
             ctx.request_repaint();
+        });
+    }
+
+    pub fn refresh_interrupts(&mut self) {
+        self.busy_keys.insert("irq_refresh".into());
+        let eng = Arc::clone(&self.engine);
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let state = eng.get_latency_tuning_state();
+            let _ = tx.send(AppMsg::LatencyState(state));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn apply_device_interrupt_change(&mut self, busy_key: &str, req: InterruptChangeRequest) {
+        self.spawn_action(Some(busy_key), false, PostRefresh::Interrupts, move |eng| {
+            eng.apply_device_interrupt_change(req).1
+        });
+    }
+
+    pub fn apply_optimal_irq_plan(&mut self) {
+        self.spawn_action(Some("irq_plan"), false, PostRefresh::Interrupts, |eng| {
+            eng.apply_optimal_irq_plan().1
+        });
+    }
+
+    pub fn revert_all_interrupt_changes(&mut self) {
+        self.spawn_action(Some("irq_revert"), false, PostRefresh::Interrupts, |eng| {
+            eng.revert_all_interrupt_changes().1
+        });
+    }
+
+    pub fn set_pcie_aspm(&mut self, mode: u32, on_ac: bool) {
+        self.spawn_action(Some("irq_aspm"), false, PostRefresh::Interrupts, move |eng| {
+            eng.set_pcie_aspm(mode, on_ac).1
+        });
+    }
+
+    pub fn set_usb_selective_suspend(&mut self, enabled: bool, on_ac: bool) {
+        self.spawn_action(Some("irq_usb"), false, PostRefresh::Interrupts, move |eng| {
+            eng.set_usb_selective_suspend(enabled, on_ac).1
         });
     }
 
@@ -1198,6 +1286,10 @@ impl QuasarApp {
                     self.busy_keys.remove("startup_refresh");
                     self.startup_items = items;
                 }
+                AppMsg::LatencyState(st) => {
+                    self.busy_keys.remove("irq_refresh");
+                    self.latency_state = Some(st);
+                }
                 AppMsg::DnsBench(res) => {
                     self.busy_keys.remove("dns_bench");
                     if let Some(best) = res.iter().find(|r| r.recommended).or_else(|| res.first()) {
@@ -1317,6 +1409,7 @@ impl QuasarApp {
                         PostRefresh::Storage => self.refresh_storage(),
                         PostRefresh::Graphics => self.refresh_graphics(),
                         PostRefresh::Startup => self.refresh_startup(),
+                        PostRefresh::Interrupts => self.refresh_interrupts(),
                         PostRefresh::Ledger => {
                             self.snap = self.engine.latest_snapshot();
                             self.ledger = self.engine.get_ledger(Some(LEDGER_CAP));
@@ -1361,7 +1454,7 @@ impl QuasarApp {
 
     pub fn build_diagnostics_json(&self) -> String {
         let val = serde_json::json!({
-            "app": "Quasar v2.0.0 (100% Pure Rust)",
+            "app": "Quasar v3.0.0 (100% Pure Rust)",
             "generatedAtMs": now_ms(),
             "topology": &self.topology,
             "privilege": &self.privilege,

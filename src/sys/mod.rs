@@ -6,8 +6,9 @@
 pub mod types;
 pub use types::*;
 
-pub mod jobs;
 pub mod gpu;
+pub mod interrupts;
+pub mod jobs;
 pub mod memory;
 pub mod network;
 pub mod power;

@@ -58,7 +58,7 @@ pub struct TelemetryCollector {
     core_buf: Vec<SystemProcessorPerformanceInformation>,
     mhz_buf: Vec<PROCESSOR_POWER_INFORMATION>,
     prev_cores: Vec<SystemProcessorPerformanceInformation>,
-    prev_core_rates: Vec<(f32, f32)>,
+    prev_core_rates: Vec<(f32, f32, f32, u32)>,
     prev_procs: HashMap<u32, PrevProc>,
     attrs: HashMap<u32, CachedAttrs>,
     last_sample: Option<Instant>,
@@ -268,7 +268,7 @@ impl TelemetryCollector {
             core_buf,
             mhz_buf: vec![PROCESSOR_POWER_INFORMATION::default(); n_cores],
             prev_cores,
-            prev_core_rates: vec![(0.0, 0.0); n_cores],
+            prev_core_rates: vec![(0.0, 0.0, 0.0, 0); n_cores],
             prev_procs,
             attrs: HashMap::with_capacity(256),
             last_sample: Some(Instant::now()),
@@ -284,10 +284,10 @@ impl TelemetryCollector {
             self.last_sample = Some(now);
         }
 
-        // 1. Per-core CPU & DPC % via NtQuerySystemInformation(8).
+        // 1. Per-core CPU, DPC, ISR %, and interrupts/sec via NtQuerySystemInformation(8).
         let cur_cores = query_core_perf(&mut self.core_buf, n_cores);
         if self.prev_core_rates.len() < n_cores {
-            self.prev_core_rates.resize(n_cores, (0.0, 0.0));
+            self.prev_core_rates.resize(n_cores, (0.0, 0.0, 0.0, 0));
         }
         if update_deltas && !cur_cores.is_empty() {
             for (slot, (c, p)) in self
@@ -300,15 +300,18 @@ impl TelemetryCollector {
                 let d_user = (c.user_time - p.user_time).max(0) as f64;
                 let d_dpc = (c.dpc_time - p.dpc_time).max(0) as f64;
                 let d_int = (c.interrupt_time - p.interrupt_time).max(0) as f64;
+                let d_cnt = c.interrupt_count.wrapping_sub(p.interrupt_count) as f64;
                 let d_tot = d_kern + d_user;
                 *slot = if d_tot > 0.0 {
                     let busy = (d_tot - d_idle).max(0.0);
                     (
                         ((busy / d_tot) * 100.0).clamp(0.0, 100.0) as f32,
-                        (((d_dpc + d_int) / d_tot) * 100.0).clamp(0.0, 100.0) as f32,
+                        ((d_dpc / d_tot) * 100.0).clamp(0.0, 100.0) as f32,
+                        ((d_int / d_tot) * 100.0).clamp(0.0, 100.0) as f32,
+                        (d_cnt / dt_secs).clamp(0.0, u32::MAX as f64) as u32,
                     )
                 } else {
-                    (0.0, 0.0)
+                    (0.0, 0.0, 0.0, 0)
                 };
             }
             self.prev_cores = cur_cores;
@@ -334,15 +337,23 @@ impl TelemetryCollector {
         let mut cores = Vec::with_capacity(n_cores);
         let (mut sum_cpu, mut sum_dpc) = (0.0f32, 0.0f32);
         for i in 0..n_cores {
-            let (usage_pct, dpc_pct) = self.prev_core_rates[i];
+            let (usage_pct, dpc_pct, interrupt_pct, interrupts_per_sec) = self.prev_core_rates[i];
             let (current_mhz, max_mhz) = if mhz_ok {
                 (self.mhz_buf[i].CurrentMhz, self.mhz_buf[i].MaxMhz)
             } else {
                 (0, 0)
             };
             sum_cpu += usage_pct;
-            sum_dpc += dpc_pct;
-            cores.push(CoreTelemetry { id: i as u32, usage_pct, dpc_pct, current_mhz, max_mhz });
+            sum_dpc += dpc_pct + interrupt_pct;
+            cores.push(CoreTelemetry {
+                id: i as u32,
+                usage_pct,
+                dpc_pct,
+                interrupt_pct,
+                interrupts_per_sec,
+                current_mhz,
+                max_mhz,
+            });
         }
         let total_cpu_pct = (sum_cpu / n_cores as f32).clamp(0.0, 100.0);
         let total_dpc_pct = (sum_dpc / n_cores as f32).clamp(0.0, 100.0);

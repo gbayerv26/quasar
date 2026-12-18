@@ -40,7 +40,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
         badge(ui, theme, &format!("{}/4", app.wizard_ui.step), Tone::Accent, false);
     });
     bar_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if btn_ghost(ui, theme, "✕").clicked() {
+        if btn_ghost(ui, theme, "×").clicked() {
             app.minimize_to_tray();
         }
         if btn_ghost(ui, theme, "—").clicked() {

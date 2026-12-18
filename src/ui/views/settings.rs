@@ -619,7 +619,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
             ui.add_space(12.0);
             ui.label(
                 RichText::new(format!(
-                    "Quasar v2.1.0 — 100% Pure Rust Native Windows 11 Governor · {}",
+                    "Quasar v3.0.0 — 100% Pure Rust Native Windows 11 Governor · {}",
                     app.topology.os_version
                 ))
                 .size(11.0)

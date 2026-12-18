@@ -2,6 +2,7 @@ pub mod command_deck;
 pub mod energy;
 pub mod hardware_lab;
 pub mod ignition_wizard;
+pub mod interrupts;
 pub mod memory;
 pub mod network;
 pub mod processes;

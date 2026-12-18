@@ -125,7 +125,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                     .hint_text("Search executable or PID...")
                     .desired_width(220.0),
             );
-            if !app.processes_ui.search.is_empty() && btn_ghost(ui, theme, "✕").clicked() {
+            if !app.processes_ui.search.is_empty() && btn_ghost(ui, theme, "×").clicked() {
                 app.processes_ui.search.clear();
             }
 
@@ -951,7 +951,7 @@ fn show_process_inspector(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme,
                 );
             });
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                if btn_ghost(ui, theme, "✕").clicked() {
+                if btn_ghost(ui, theme, "×").clicked() {
                     app.processes_ui.selected_pid = None;
                 }
             });
@@ -1670,6 +1670,7 @@ fn sort_hdr(
         Vec2::new(width, 22.0),
         Layout::left_to_right(Align::Center),
         |ui| {
+            ui.set_min_width(width);
             if ui
                 .add(
                     egui::Button::new(

@@ -35,7 +35,7 @@ Press **`Ctrl+Shift+P`** anywhere inside Quasar (or click the **Standard | Pro**
 | Mode | Best For | What You See |
 | --- | --- | --- |
 | **Standard Mode** | Calm, everyday monitoring & 1-click actions | Full-viewport live **Singularity** cockpit, 6 floating telemetry pods, **Top Load** strip, and a floating bottom **Lucent Dock** (`Command Deck`, `CPU Micro-Die`, `Quick Tune`, `Enable Pro Mode`). |
-| **Pro Mode** | Power users & fine-grained tuning | A **228 px left navigation rail** with all **10 views**, a **Quasar Overhead** live mini-meter (`CPU %` & `RAM MB`), synchronized 4-panel waveform charts, full process inspector, network/storage/energy controls, and the Decision Ledger. |
+| **Pro Mode** | Power users & fine-grained tuning | A **228 px left navigation rail** with all **11 views** (including **Interrupts & PCIe (MSI-X)**), a **Quasar Overhead** live mini-meter (`CPU %` & `RAM MB`), synchronized 4-panel waveform charts, full process inspector, network/storage/energy controls, plain-English `? Guide` legends on every page, and the Decision Ledger. |
 
 ### The Quick Tune Popover (Standard Mode)
 Click the **sliders icon** in the bottom dock to open Quick Tune without leaving the cockpit:
@@ -47,6 +47,8 @@ Click the **sliders icon** in the bottom dock to open Quick Tune without leaving
 ---
 
 ## 4. Every View Explained
+
+> **Tip:** Every view in Quasar v3.0.0 includes a **`? Guide`** button in the top-right header and inline **`?`** tooltips beside technical settings — click or hover anytime for instant plain-English explanations.
 
 ### 1. Command Deck
 - **In Standard Mode:** Shows the live **Gargantua × 5D Bulk** singularity driven by your real hardware sensors:
@@ -74,6 +76,12 @@ Click the **sliders icon** in the bottom dock to open Quick Tune without leaving
   - **Job Object CPU Rate Cap (`1–100%`)** — hard ceiling on how much CPU a noisy app can use.
   - **Per-App GPU Routing (DirectX)** — ask Windows to run an app on Power Saving or High Performance GPU.
 - Manual changes automatically tell ProBalance to **defer** so it won't fight your settings.
+
+### 3b. Interrupts & PCIe (MSI-X) *(Pro Mode — New in v3.0.0)*
+- **Live Per-Core DPC & ISR Chart:** Shows real per-core Deferred Procedure Call (amber) and Hardware Interrupt (cyan) load right beside a **Core 0 Skew** indicator and total `IRQ/s`, making Core-0 bottlenecks immediately visible.
+- **Smart IRQ Balance (Topology-Aware):** Click **Preview & Apply Smart Plan** to inspect a dry-run diff isolating your **GPU**, **USB xHCI (mouse/keyboard)**, **NIC**, and **Audio** onto distinct unparked physical cores off Core 0 (preferring upper P-Cores on Intel Hybrid and CCD 0 on AMD X3D) — without touching NVMe multi-queue spread or forcing unsafe audio MSI.
+- **PCIe Device Inspector:** Filter by GPU, USB, Network, Audio, Storage, or Legacy INTx; verify true hardware MSI/MSI-X support; pin specific cores visually; and see clear **Safety Shield** badges (`Recommended`, `Safe`, `Caution`, `Locked`). Changes activate cleanly on your next reboot (**Reboot Pending** banner clears automatically after reboot) and revert anytime via **Revert All to OS Default**, **Decision Ledger Undo**, or **Restore Windows Defaults**.
+- **Companion Latency Controls:** AC-power **PCIe ASPM** (`Off`/`Moderate`/`Max`), AC-power **USB Selective Suspend**, live **System Timer Resolution**, and **QPC Timer Hygiene** status.
 
 ### 4. Memory *(Pro Mode)*
 - **Physical RAM & Commit Composition:** Clear visual breakdown of in-use RAM, cached Standby memory, modified pages, kernel paged/non-paged pools, and commit charge.

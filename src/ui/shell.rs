@@ -28,6 +28,7 @@ const NAV_ITEMS: &[NavItem] = &[
     NavItem { id: ViewId::Deck, label: "Command Deck", icon: Icon::Grid, group: "Overview" },
     NavItem { id: ViewId::Lab, label: "CPU Micro-Die", icon: Icon::Cpu, group: "Overview" },
     NavItem { id: ViewId::Processes, label: "Processes", icon: Icon::Processes, group: "Subsystems" },
+    NavItem { id: ViewId::Interrupts, label: "Interrupts & PCIe", icon: Icon::Pulse, group: "Subsystems" },
     NavItem { id: ViewId::Memory, label: "Memory", icon: Icon::Memory, group: "Subsystems" },
     NavItem { id: ViewId::Storage, label: "Storage & SSD", icon: Icon::Storage, group: "Subsystems" },
     NavItem { id: ViewId::Network, label: "Network & QoS", icon: Icon::Network, group: "Subsystems" },
@@ -206,6 +207,19 @@ fn show_pro_rail(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                             galley,
                             fg,
                         );
+                        // Amber reboot-pending indicator dot on Interrupts & PCIe nav item
+                        if item.id == ViewId::Interrupts
+                            && app
+                                .latency_state
+                                .as_ref()
+                                .is_some_and(|s| !s.pending_reboot_ids.is_empty())
+                        {
+                            ui.painter().circle_filled(
+                                Pos2::new(rect.right() - 12.0, rect.center().y),
+                                3.8,
+                                theme.warn,
+                            );
+                        }
                     }
                     if r.clicked() {
                         app.navigate(item.id);
@@ -345,7 +359,7 @@ fn show_lucent_dock(app: &mut QuasarApp, ctx: &egui::Context, theme: &QuasarThem
                             );
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if btn_ghost(ui, theme, "✕").clicked() {
+                            if btn_ghost(ui, theme, "×").clicked() {
                                 app.quick_tune_open = false;
                             }
                         });
@@ -490,7 +504,7 @@ fn show_toasts(app: &mut QuasarApp, ctx: &egui::Context, theme: &QuasarTheme) {
                             }
                         });
                         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                            if btn_ghost(ui, theme, "✕").clicked() {
+                            if btn_ghost(ui, theme, "×").clicked() {
                                 dismiss_id = Some(t.id);
                             }
                         });
@@ -511,6 +525,7 @@ fn render_active_view(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
         ViewId::Deck => views::command_deck::show(app, ui, theme),
         ViewId::Lab => views::hardware_lab::show(app, ui, theme),
         ViewId::Processes => views::processes::show(app, ui, theme),
+        ViewId::Interrupts => views::interrupts::show(app, ui, theme),
         ViewId::Memory => views::memory::show(app, ui, theme),
         ViewId::Storage => views::storage::show(app, ui, theme),
         ViewId::Network => views::network::show(app, ui, theme),

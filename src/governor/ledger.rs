@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::sys::types::LedgerEntry;
+use crate::sys::types::{DeviceInterruptBaseline, LedgerEntry};
 
 pub const MAX_LEDGER_ENTRIES: usize = 500;
 
@@ -65,6 +65,17 @@ pub enum UndoAction {
     RestoreStartupItem {
         id: String,
         previous_enabled: bool,
+    },
+    RestoreDeviceInterrupts {
+        baseline: DeviceInterruptBaseline,
+    },
+    RestorePcieAspm {
+        previous_mode: u32,
+        on_ac: bool,
+    },
+    RestoreUsbSuspend {
+        previous_enabled: bool,
+        on_ac: bool,
     },
 }
 

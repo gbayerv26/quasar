@@ -16,7 +16,8 @@ There is **no Tauri, no WebView2, no Chromium, no IPC JSON bridge, and no JS/TS/
 │  UI Thread (eframe 0.38.1 / egui 0.38.1 / wgpu 30.0.2 on DX12 + FXC)       │
 │  • QuasarApp (`src/app.rs`) — root state, async worker spawner, tray hook  │
 │  • Custom frameless TitleBar + Dual-Mode Shell (Standard Dock / Pro Rail)  │
-│  • 10 Views + 4-Step Ignition Wizard (`src/ui/views/*.rs`)                 │
+│  • 11 Views + 4-Step Ignition Wizard (`src/ui/views/*.rs`)                 │
+│    (including `interrupts.rs` — PCIe MSI-X, IRQ Steering & Per-Core DPC)   │
 │  • WGSL GPU Pass Pipelines (`src/gpu/singularity.rs`, `silicon_die.rs`)    │
 │  • Native System Tray (`src/tray.rs` via `tray-icon 0.28`)                 │
 ├───────────────────────▲───────────────────────────┬────────────────────────┤
@@ -40,7 +41,7 @@ There is **no Tauri, no WebView2, no Chromium, no IPC JSON bridge, and no JS/TS/
 ├────────────────────────────────────────────────────────────────────────────┤
 │                Windows 11 Ring-3 Interface (`src/sys/*.rs`)                │
 │  All `unsafe` Win32 / NT FFI isolated here; guarded by `safety::guard()`   │
-│  NtQuery/SetSystemInformation · DXGI · NVML/ADL2 · IOCTL · PowerProf · DWM │
+│  NtQuery/SetSystemInformation · SetupAPI/CM · DXGI · NVML/ADL2 · PowerProf │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -58,6 +59,8 @@ There is **no Tauri, no WebView2, no Chromium, no IPC JSON bridge, and no JS/TS/
 | `image` | `0.25` | Embedded PNG decoding for window & tray icons (`png` feature only) |
 | `serde` / `serde_json` | `1` | Config persistence and Diagnostics JSON export |
 | `rfd` | `0.15` | Native Windows Save/Open dialogs (Diagnostics JSON export) |
+| `flate2` | `1` *(optional `installer-embed`)* | Zlib compression/decompression for the pure-Rust Windows Setup Installer (`src/bin/quasar_setup.rs`) |
+| `windows` (`SetupAPI` & `Properties`) | `0.58` | Ring-3 PCIe MSI/MSI-X capability probing (`DEVPKEY_PciDevice_InterruptSupport`, `ALLOC_LOG_CONF`) and `Interrupt Management` registry persistence (`src/sys/interrupts.rs`) |
 | `raw-window-handle` | `0.6` | Extracts raw Win32 `HWND` for DWM Mica/Acrylic & rounded corners |
 | `tray-icon` | `0.28` | Native Windows System Tray icon and context menu (Windows only) |
 | `windows` | `0.58` | Typed Win32 bindings (DWM, DXGI, IP Helper, JobObjects, Memory, Power, Registry, Security, Storage, Threading, Shell, UI) |

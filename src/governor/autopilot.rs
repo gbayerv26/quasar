@@ -30,9 +30,9 @@ use crate::sys::theme::{apply_window_backdrop, read_windows_theme};
 use crate::sys::topology::{discover_topology, resolve_cpu_set_preset};
 use crate::sys::types::{
     ArbiterConfig, CalibrationAnswers, CalibrationApplyResult, CalibrationBlueprint,
-    DnsBenchmarkResult, HardwareTopology, LedgerEntry, NicAdvancedState, PrivilegeStatus,
-    ProcessActionRequest, ProcessRule, QosPolicyInfo, StartupItem, StorageHealthReport,
-    SystemGraphicsState, TelemetrySnapshot, WindowsThemeInfo,
+    DnsBenchmarkResult, HardwareTopology, InterruptChangeRequest, LatencyTuningState, LedgerEntry,
+    NicAdvancedState, PrivilegeStatus, ProcessActionRequest, ProcessRule, QosPolicyInfo,
+    StartupItem, StorageHealthReport, SystemGraphicsState, TelemetrySnapshot, WindowsThemeInfo,
 };
 
 struct EngineInner {
@@ -1122,6 +1122,185 @@ impl ArbiterEngine {
         crate::sys::startup::list_startup_items()
     }
 
+    pub fn get_latency_tuning_state(&self) -> LatencyTuningState {
+        crate::sys::interrupts::query_latency_tuning_state()
+    }
+
+    pub fn apply_device_interrupt_change(
+        &self,
+        req: InterruptChangeRequest,
+    ) -> (Option<LedgerEntry>, Result<LedgerEntry, String>) {
+        let res = crate::sys::interrupts::apply_interrupt_change(&req, &self.topology);
+        let mut inner = self.inner.lock().expect("engine lock poisoned");
+        match res {
+            Ok((baseline, detail)) => {
+                let target = baseline.device_name.clone();
+                let entry = inner.ledger.push(
+                    "Interrupts",
+                    "Updated PCIe Interrupt Policy",
+                    &target,
+                    None,
+                    "User tuned PCIe MSI / IRQ Core Affinity",
+                    "RegSetValueExW(Interrupt Management)",
+                    true,
+                    &detail,
+                    Some(UndoAction::RestoreDeviceInterrupts { baseline }),
+                );
+                (Some(entry.clone()), Ok(entry))
+            }
+            Err(err) => {
+                let entry = inner.ledger.push(
+                    "Interrupts",
+                    "PCIe Interrupt Update Blocked/Failed",
+                    &req.instance_id,
+                    None,
+                    "User tuned PCIe MSI / IRQ Core Affinity",
+                    "RegSetValueExW(Interrupt Management)",
+                    false,
+                    &err,
+                    None,
+                );
+                (Some(entry), Err(err))
+            }
+        }
+    }
+
+    pub fn apply_optimal_irq_plan(&self) -> (Option<LedgerEntry>, Result<LedgerEntry, String>) {
+        let state = crate::sys::interrupts::query_latency_tuning_state();
+        let plan = crate::sys::interrupts::compute_optimal_irq_plan(&state.devices, &self.topology);
+        if let Some(reason) = plan.skipped_reason {
+            return (None, Err(reason));
+        }
+        if plan.steps.is_empty() {
+            return (
+                None,
+                Err("All eligible PCIe devices already match the optimal IRQ balance plan".into()),
+            );
+        }
+
+        let mut applied = 0usize;
+        let mut last_entry: Option<LedgerEntry> = None;
+        let mut errors = Vec::new();
+        for step in plan.steps {
+            match self.apply_device_interrupt_change(step.request) {
+                (_, Ok(e)) => {
+                    applied += 1;
+                    last_entry = Some(e);
+                }
+                (_, Err(err)) => errors.push(err),
+            }
+        }
+        if applied > 0 {
+            let mut inner = self.inner.lock().expect("engine lock poisoned");
+            let summary = format!(
+                "Applied Smart IRQ Balance to {applied} device(s) (reboot required to activate)"
+            );
+            let entry = inner.ledger.push(
+                "Interrupts",
+                "Applied Smart IRQ Balance Plan",
+                "PCIe Interrupt Topology",
+                None,
+                "Topology-aware Core-0 offloading for GPU/USB/NIC/Audio",
+                "RegSetValueExW(Interrupt Management)",
+                true,
+                &summary,
+                None,
+            );
+            (Some(entry.clone()), Ok(entry))
+        } else {
+            (last_entry, Err(errors.join("; ")))
+        }
+    }
+
+    pub fn revert_all_interrupt_changes(&self) -> (Option<LedgerEntry>, Result<LedgerEntry, String>) {
+        let res = crate::sys::interrupts::revert_all_interrupt_backups();
+        let mut inner = self.inner.lock().expect("engine lock poisoned");
+        match res {
+            Ok(cnt) => {
+                let detail = if cnt == 0 {
+                    "No backed-up PCIe interrupt overrides to revert".to_string()
+                } else {
+                    format!("Reverted {cnt} PCIe device(s) to original Windows defaults (reboot to re-apply)")
+                };
+                let entry = inner.ledger.push(
+                    "Interrupts",
+                    "Reverted PCIe Interrupts to OS Default",
+                    "PCIe Interrupt Management",
+                    None,
+                    "User requested factory IRQ baseline restore",
+                    "RegSetValueExW / RegDeleteValueW",
+                    true,
+                    &detail,
+                    None,
+                );
+                (Some(entry.clone()), Ok(entry))
+            }
+            Err(err) => (None, Err(err)),
+        }
+    }
+
+    pub fn set_pcie_aspm(
+        &self,
+        mode: u32,
+        on_ac: bool,
+    ) -> (Option<LedgerEntry>, Result<LedgerEntry, String>) {
+        let (prev_ac, prev_dc) = crate::sys::power::get_pcie_aspm();
+        let prev = if on_ac { prev_ac } else { prev_dc };
+        let res = crate::sys::power::set_pcie_aspm(mode, on_ac);
+        let mut inner = self.inner.lock().expect("engine lock poisoned");
+        match res {
+            Ok(msg) => {
+                let entry = inner.ledger.push(
+                    "Interrupts",
+                    &format!("PCIe ASPM ({}) -> {}", if on_ac { "AC" } else { "DC" }, match mode { 0 => "Off", 1 => "Moderate", _ => "Max" }),
+                    "PCI Express Link",
+                    None,
+                    "User tuned PCIe Link State Power Management",
+                    "PowerWriteACValueIndex/PowerWriteDCValueIndex(ASPM)",
+                    true,
+                    &msg,
+                    prev.map(|previous_mode| UndoAction::RestorePcieAspm {
+                        previous_mode,
+                        on_ac,
+                    }),
+                );
+                (Some(entry.clone()), Ok(entry))
+            }
+            Err(err) => (None, Err(err)),
+        }
+    }
+
+    pub fn set_usb_selective_suspend(
+        &self,
+        enabled: bool,
+        on_ac: bool,
+    ) -> (Option<LedgerEntry>, Result<LedgerEntry, String>) {
+        let (prev_ac, prev_dc) = crate::sys::power::get_usb_selective_suspend();
+        let prev = if on_ac { prev_ac } else { prev_dc };
+        let res = crate::sys::power::set_usb_selective_suspend(enabled, on_ac);
+        let mut inner = self.inner.lock().expect("engine lock poisoned");
+        match res {
+            Ok(msg) => {
+                let entry = inner.ledger.push(
+                    "Interrupts",
+                    &format!("USB Selective Suspend ({}) -> {}", if on_ac { "AC" } else { "DC" }, if enabled { "On" } else { "Off" }),
+                    "USB Bus",
+                    None,
+                    "User tuned USB Selective Suspend for HID latency",
+                    "PowerWriteACValueIndex/PowerWriteDCValueIndex(USBSELECTIVESUSPEND)",
+                    true,
+                    &msg,
+                    prev.map(|previous_enabled| UndoAction::RestoreUsbSuspend {
+                        previous_enabled,
+                        on_ac,
+                    }),
+                );
+                (Some(entry.clone()), Ok(entry))
+            }
+            Err(err) => (None, Err(err)),
+        }
+    }
+
     pub fn set_startup_item_enabled(
         &self,
         id: &str,
@@ -1239,6 +1418,24 @@ impl ArbiterEngine {
                 &ov_res.unwrap_or_else(|e| e),
                 None,
             ));
+
+            if let Ok(cnt) = crate::sys::interrupts::revert_all_interrupt_backups() {
+                if cnt > 0 {
+                    entries.push(ledger.push(
+                        "Interrupts",
+                        &format!("Reverted {cnt} PCIe Interrupt override(s)"),
+                        "PCIe Interrupt Management",
+                        None,
+                        "Global Restore Windows Defaults",
+                        "RegSetValueExW / RegDeleteValueW",
+                        true,
+                        "Restored factory MSI & Interrupt Affinity settings (reboot to re-apply)",
+                        None,
+                    ));
+                }
+            }
+            let _ = crate::sys::power::set_pcie_aspm(1, true);
+            let _ = crate::sys::power::set_usb_selective_suspend(true, true);
 
             let mut reset_cfg = default_config();
             reset_cfg.onboarding_completed = config.onboarding_completed;
@@ -1568,6 +1765,38 @@ impl ArbiterEngine {
                     Err(e) => errors.push(e),
                 }
             }
+            UndoAction::RestoreDeviceInterrupts { baseline } => {
+                match crate::sys::interrupts::restore_device_baseline(&baseline) {
+                    Ok(m) => {
+                        any_ok = true;
+                        apis.push("RegSetValueExW / RegDeleteValueW(Interrupt Management)");
+                        details.push(m);
+                    }
+                    Err(e) => errors.push(e),
+                }
+            }
+            UndoAction::RestorePcieAspm {
+                previous_mode,
+                on_ac,
+            } => match crate::sys::power::set_pcie_aspm(previous_mode, on_ac) {
+                Ok(m) => {
+                    any_ok = true;
+                    apis.push("PowerWriteACValueIndex/PowerWriteDCValueIndex(ASPM)");
+                    details.push(m);
+                }
+                Err(e) => errors.push(e),
+            },
+            UndoAction::RestoreUsbSuspend {
+                previous_enabled,
+                on_ac,
+            } => match crate::sys::power::set_usb_selective_suspend(previous_enabled, on_ac) {
+                Ok(m) => {
+                    any_ok = true;
+                    apis.push("PowerWriteACValueIndex/PowerWriteDCValueIndex(USBSELECTIVESUSPEND)");
+                    details.push(m);
+                }
+                Err(e) => errors.push(e),
+            },
         }
 
         details.extend(errors.iter().cloned());

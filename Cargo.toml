@@ -1,6 +1,6 @@
 [package]
 name = "quasar"
-version = "2.1.0"
+version = "3.0.0"
 description = "Quasar — 100% Pure Rust Adaptive Windows 11 Hardware, Storage, Network & Process Governor"
 authors = ["Quasar Contributors"]
 edition = "2021"
@@ -43,6 +43,8 @@ flate2 = { version = "1", optional = true }
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
 windows = { version = "0.58", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",

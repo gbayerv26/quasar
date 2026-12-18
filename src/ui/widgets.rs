@@ -1138,7 +1138,7 @@ pub fn legend_popover_button(
                                 .color(theme.accent_text),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if btn_ghost(ui, theme, "✕").clicked() {
+                            if btn_ghost(ui, theme, "×").clicked() {
                                 *open = false;
                             }
                         });

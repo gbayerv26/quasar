@@ -34,6 +34,15 @@ extern "system" {
         ret_len: *mut u32,
     ) -> NtStatus;
     pub(crate) fn NtSetInformationProcess(process: HANDLE, class: u32, info: *mut c_void, len: u32) -> NtStatus;
+    pub(crate) fn NtQueryTimerResolution(min_res: *mut u32, max_res: *mut u32, cur_res: *mut u32) -> NtStatus;
+}
+
+/// Query Windows kernel timer resolution `(min_100ns, max_100ns, current_100ns)` via `NtQueryTimerResolution`.
+pub(crate) fn query_timer_resolution() -> Option<(u32, u32, u32)> {
+    let (mut min_r, mut max_r, mut cur_r) = (0u32, 0u32, 0u32);
+    // SAFETY: valid out-pointers.
+    let st = unsafe { NtQueryTimerResolution(&mut min_r, &mut max_r, &mut cur_r) };
+    (st >= 0).then_some((min_r, max_r, cur_r))
 }
 
 #[repr(C)]

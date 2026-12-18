@@ -2,6 +2,19 @@
 
 All notable changes to **Quasar** are documented here.
 
+## [3.0.0] — PCIe MSI-X Direct Interrupts, Smart IRQ Core Steering & Per-Core DPC/ISR Telemetry
+
+### New Pro Mode Section: Interrupts & PCIe (MSI-X)
+- **Authoritative Ring-3 Hardware Probing (`src/sys/interrupts.rs`):** Enumerates active PCIe devices via Windows SetupAPI (`DEVPKEY_PciDevice_InterruptSupport` & `DEVPKEY_PciDevice_InterruptMessageMaximum`) and reads *live* allocated IRQ vectors and CPU affinity masks via `CM_Get_First_Log_Conf(ALLOC_LOG_CONF)` (`IRQ_DES_64`), detecting **Pending Reboot** state accurately across restarts.
+- **Zero-Overhead Per-Core DPC & ISR Telemetry:** Split existing `NtQuerySystemInformation(8)` (`SystemProcessorPerformanceInformation`) samples into dedicated per-core `dpc_pct`, `interrupt_pct`, and `interrupts_per_sec` with a live stacked bar chart highlighting **Core 0 skew** and total `IRQ/s`.
+- **Topology-Aware Smart IRQ Balance:** Deterministic planner (`compute_optimal_irq_plan`) with a **Dry-Run Preview Modal** that isolates GPU, USB xHCI (1–8 kHz mouse/keyboard), NIC/RSS, and Audio onto distinct unparked physical cores off Core 0 (preferring upper P-Cores on Intel Hybrid and CCD 0 on AMD X3D) while leaving multi-queue `stornvme` spread intact and never auto-forcing MSI on `HDAudBus`.
+- **Immutable Interrupt Safety Shield & Atomic Factory Backup:** Locks SATA/RAID boot controllers (`storahci`, `iaStor*`, `HDC`), chipset bridges, legacy USB, and non-MSI devices read-only; snapshots exact present-vs-absent pre-change keys to `%APPDATA%\Arbiter\interrupt_backup.json`; integrates with **Decision Ledger 1-click Undo** and **Settings → Restore Windows Defaults**; never force-restarts live GPUs or boot drives.
+- **Companion Latency Controls:** Added AC-power **PCIe ASPM** (`Off`/`Moderate`/`Max`), AC-power **USB Selective Suspend**, live **Kernel Timer Resolution** (`NtQueryTimerResolution`), and read-only **QPC Timer Hygiene** status (refusing harmful `bcdedit` timer hacks).
+
+### Visual Polish & Documentation
+- **UI Polish:** Replaced missing `U+2715` close glyphs with crisp `×` across all popovers/inspectors, aligned `Processes` sortable headers pixel-for-pixel with data columns, and constrained `CPU Micro-Die` split panel width to prevent clipping on right-side cards.
+- **Multi-View Visual Showcase & v3.0.0 Docs:** Added real release-mode screenshots of Standard Cockpit, Interrupts & PCIe, Smart IRQ Balance Preview, Processes, 3D Silicon Micro-Die, and `? Guide` Legends to `README.md`, and updated `docs/HOW_QUASAR_WORKS.md`, `docs/USER_GUIDE.md`, and `docs/ARCHITECTURE.md` for v3.0.0.
+
 ## [2.1.0] — Native Pure-Rust Windows Installer, Bulletproof Windows Startup (Portable & Installed) & Landing Refresh
 
 ### Reliable Start with Windows (Portable & Installed)

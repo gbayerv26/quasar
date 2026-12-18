@@ -85,7 +85,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                         .hint_text("Search startup apps...")
                         .desired_width(190.0),
                 );
-                if !app.startup_ui.search.is_empty() && btn_ghost(ui, theme, "✕").clicked() {
+                if !app.startup_ui.search.is_empty() && btn_ghost(ui, theme, "×").clicked() {
                     app.startup_ui.search.clear();
                 }
             },

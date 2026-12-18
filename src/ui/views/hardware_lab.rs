@@ -318,6 +318,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
         // Left: 2D Logical Core Matrix
         ui.allocate_ui_with_layout(Vec2::new(left_w, 0.0), Layout::top_down(Align::Min), |ui| {
             glass_card(ui, theme, 14, |ui| {
+                ui.set_width((left_w - 28.0).max(220.0));
                 let p_count = topo.cores.iter().filter(|c| c.core_kind == "P-Core").count();
                 let e_count = topo.cores.iter().filter(|c| c.core_kind == "E-Core").count();
                 let pk_count = topo.cores.iter().filter(|c| c.parked).count();

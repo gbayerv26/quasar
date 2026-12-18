@@ -43,6 +43,10 @@ pub struct CoreTelemetry {
     pub id: u32,
     pub usage_pct: f32,
     pub dpc_pct: f32,
+    #[serde(default)]
+    pub interrupt_pct: f32,
+    #[serde(default)]
+    pub interrupts_per_sec: u32,
     pub current_mhz: u32,
     pub max_mhz: u32,
 }
@@ -655,4 +659,237 @@ pub struct CalibrationApplyResult {
     pub skipped_elevation_count: usize,
     pub entries: Vec<LedgerEntry>,
     pub config: ArbiterConfig,
+}
+
+// ---------------------------------------------------------------- 2.7 PCIe Interrupts & Latency (v3)
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IrqMode {
+    LegacyIntx,
+    Msi,
+    Msix,
+    #[default]
+    Unknown,
+}
+
+impl IrqMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LegacyIntx => "Legacy INTx",
+            Self::Msi => "MSI",
+            Self::Msix => "MSI-X",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IrqDeviceClass {
+    Gpu,
+    Network,
+    Usb,
+    Audio,
+    Storage,
+    Chipset,
+    #[default]
+    Other,
+}
+
+impl IrqDeviceClass {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gpu => "GPU",
+            Self::Network => "Network",
+            Self::Usb => "USB",
+            Self::Audio => "Audio",
+            Self::Storage => "Storage",
+            Self::Chipset => "Chipset",
+            Self::Other => "PCIe",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IrqSafetyTier {
+    Recommended,
+    Safe,
+    Caution,
+    #[default]
+    Locked,
+}
+
+impl IrqSafetyTier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Recommended => "Recommended",
+            Self::Safe => "Safe",
+            Self::Caution => "Caution",
+            Self::Locked => "Locked",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IrqDevicePolicy {
+    #[default]
+    MachineDefault = 0,
+    AllCloseProcessors = 1,
+    OneCloseProcessor = 2,
+    AllProcessorsInMachine = 3,
+    SpecifiedProcessors = 4,
+    SpreadMessagesAcrossAllProcessors = 5,
+}
+
+impl IrqDevicePolicy {
+    pub fn from_u32(v: u32) -> Option<Self> {
+        match v {
+            0 => Some(Self::MachineDefault),
+            1 => Some(Self::AllCloseProcessors),
+            2 => Some(Self::OneCloseProcessor),
+            3 => Some(Self::AllProcessorsInMachine),
+            4 => Some(Self::SpecifiedProcessors),
+            5 => Some(Self::SpreadMessagesAcrossAllProcessors),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MachineDefault => "OS Default",
+            Self::AllCloseProcessors => "All Close Cores",
+            Self::OneCloseProcessor => "One Close Core",
+            Self::AllProcessorsInMachine => "All Cores",
+            Self::SpecifiedProcessors => "Specified Cores",
+            Self::SpreadMessagesAcrossAllProcessors => "Spread Across Cores",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IrqPriority {
+    #[default]
+    Undefined = 0,
+    Low = 1,
+    Normal = 2,
+    High = 3,
+}
+
+impl IrqPriority {
+    pub fn from_u32(v: u32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Undefined),
+            1 => Some(Self::Low),
+            2 => Some(Self::Normal),
+            3 => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Undefined => "Default",
+            Self::Low => "Low",
+            Self::Normal => "Normal",
+            Self::High => "High",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PciDeviceInterruptInfo {
+    pub instance_id: String,
+    pub name: String,
+    pub hardware_id: String,
+    pub service: String,
+    pub class: IrqDeviceClass,
+    pub safety_tier: IrqSafetyTier,
+    pub safety_reason: String,
+    pub hw_supports_line: bool,
+    pub hw_supports_msi: bool,
+    pub hw_supports_msix: bool,
+    pub hw_max_messages: u32,
+    pub live_mode: IrqMode,
+    pub live_vector_count: u32,
+    pub live_affinity_mask: Option<u64>,
+    pub reg_msi_supported: Option<bool>,
+    pub reg_message_limit: Option<u32>,
+    pub reg_policy: Option<IrqDevicePolicy>,
+    pub reg_priority: Option<IrqPriority>,
+    pub reg_affinity_mask: Option<u64>,
+    pub pending_reboot: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptChangeRequest {
+    pub instance_id: String,
+    pub msi_supported: Option<bool>,
+    pub policy: Option<IrqDevicePolicy>,
+    pub priority: Option<IrqPriority>,
+    pub affinity_mask: Option<u64>,
+    pub clear_affinity: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptPlanStep {
+    pub instance_id: String,
+    pub device_name: String,
+    pub class: IrqDeviceClass,
+    pub current_summary: String,
+    pub proposed_summary: String,
+    pub rationale: String,
+    pub request: InterruptChangeRequest,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptTopologyPlan {
+    pub steps: Vec<InterruptPlanStep>,
+    pub notes: Vec<String>,
+    pub skipped_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimerResolutionInfo {
+    pub min_100ns: u32,
+    pub max_100ns: u32,
+    pub current_100ns: u32,
+    pub global_requests_enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceInterruptBaseline {
+    pub instance_id: String,
+    pub device_name: String,
+    pub had_irq_mgmt_key: bool,
+    pub had_msi_key: bool,
+    pub had_affinity_key: bool,
+    pub msi_supported: Option<u32>,
+    pub device_policy: Option<u32>,
+    pub device_priority: Option<u32>,
+    pub assignment_set_override: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LatencyTuningState {
+    pub devices: Vec<PciDeviceInterruptInfo>,
+    pub aspm_ac: Option<u32>,
+    pub aspm_dc: Option<u32>,
+    pub usb_suspend_ac: Option<bool>,
+    pub usb_suspend_dc: Option<bool>,
+    pub timer_resolution: Option<TimerResolutionInfo>,
+    pub pending_reboot_ids: Vec<String>,
+    pub qpc_hygiene_ok: bool,
+    pub qpc_hygiene_note: String,
+    pub has_backup: bool,
 }

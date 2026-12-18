@@ -34,7 +34,7 @@
 <p align="center">
   <img src="docs/assets/quasar-showcase.webp" alt="Quasar v3.1.0 Live Showcase — Standard Mode iOS Liquid Glass Cockpit, Quick Tune, 3D CPU Micro-Die, PCIe MSI-X Interrupts, Energy & Settings" width="100%" />
   <br />
-  <sub><strong>Live in Action (12.8s Loop):</strong> Standard Mode Orbital Singularity with GPU iOS Liquid Glass → Quick Tune Popover → 3D Silicon Micro-Die (live orbit) → Pro Mode PCIe MSI-X &amp; Core-0 DPC/ISR Chart → Energy &amp; Hardware EPP → Settings &amp; Auto-Updater.</sub>
+  <sub><strong>Live in Action (20 FPS · 12.4s Loop):</strong> Standard Mode Orbital Singularity with GPU iOS Liquid Glass → Quick Tune Popover → 3D Silicon Micro-Die (live orbit) → Pro Mode PCIe MSI-X &amp; Core-0 DPC/ISR Chart → Energy &amp; Hardware EPP → Settings &amp; Auto-Updater.</sub>
 </p>
 
 ## Why Quasar Exists

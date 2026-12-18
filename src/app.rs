@@ -1338,8 +1338,9 @@ impl QuasarApp {
                     }
                     match result {
                         Ok(val) => {
-                            if is_elevated_autostart {
+                            if is_elevated_autostart || self.privilege.is_elevated {
                                 self.elevated_autostart = val;
+                                self.autostart = val;
                             } else {
                                 self.autostart = val;
                             }

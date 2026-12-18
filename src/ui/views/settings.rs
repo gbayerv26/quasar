@@ -486,13 +486,22 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
             },
         );
 
-        let mut auto = app.autostart;
+        let auto_cur = app.autostart || app.elevated_autostart;
+        let mut auto = auto_cur;
         setting_row(
             ui,
             theme,
             "Start with Windows",
-            "Launches Quasar automatically on Windows sign-in (HKCU Run).",
-            |_| {},
+            "Starts Quasar silently in the tray on every Windows login (AC & battery, zero UAC prompts) — works for both Portable and Installed builds.",
+            |ui| {
+                badge(
+                    ui,
+                    theme,
+                    if auto_cur { "Active" } else { "Off" },
+                    if auto_cur { Tone::Ok } else { Tone::Neutral },
+                    auto_cur,
+                );
+            },
             |ui| {
                 if toggle_switch(ui, theme, &mut auto, !app.is_busy("autostart")) {
                     app.set_autostart_async(auto);
@@ -610,7 +619,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
             ui.add_space(12.0);
             ui.label(
                 RichText::new(format!(
-                    "Quasar v2.0.0 — 100% Pure Rust Native Windows 11 Governor · {}",
+                    "Quasar v2.1.0 — 100% Pure Rust Native Windows 11 Governor · {}",
                     app.topology.os_version
                 ))
                 .size(11.0)

@@ -1,6 +1,6 @@
 [package]
 name = "quasar"
-version = "2.0.0"
+version = "2.1.0"
 description = "Quasar — 100% Pure Rust Adaptive Windows 11 Hardware, Storage, Network & Process Governor"
 authors = ["Quasar Contributors"]
 edition = "2021"
@@ -13,6 +13,15 @@ path = "src/lib.rs"
 [[bin]]
 name = "quasar"
 path = "src/main.rs"
+
+[[bin]]
+name = "quasar-setup"
+path = "src/bin/quasar_setup.rs"
+required-features = ["installer-embed"]
+
+[features]
+default = []
+installer-embed = ["dep:flate2"]
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = [
@@ -29,6 +38,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.15"
 raw-window-handle = "0.6"
+flate2 = { version = "1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
@@ -58,6 +68,7 @@ windows = { version = "0.58", features = [
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+flate2 = "1"
 
 [profile.release]
 lto = "thin"

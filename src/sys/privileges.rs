@@ -154,10 +154,45 @@ pub fn relaunch_elevated() -> Result<(), String> {
 }
 
 pub fn get_autostart() -> bool {
-    reg_read_string(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE).is_some_and(|v| !v.is_empty())
+    get_elevated_autostart()
+        || reg_read_string(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE).is_some_and(|v| !v.is_empty())
+}
+
+fn delete_legacy_hkcu_run() {
+    let sk = wide(RUN_KEY);
+    let vn = wide(RUN_VALUE);
+    let mut key = HKEY::default();
+    // SAFETY: valid strings and out-pointer; key closed below.
+    let rc = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(sk.as_ptr()),
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        )
+    };
+    if rc.is_ok() {
+        // SAFETY: key opened above, vn is NUL-terminated.
+        unsafe {
+            let _ = RegDeleteValueW(key, PCWSTR(vn.as_ptr()));
+            let _ = RegCloseKey(key);
+        }
+    }
 }
 
 pub fn set_autostart(enabled: bool) -> Result<bool, String> {
+    // Because quasar.exe embeds requireAdministrator, Windows silently ignores HKCU\Run
+    // at logon. When elevated, register/remove the battery-safe Task Scheduler logon task
+    // so both Portable and Installed builds start reliably on every boot with zero UAC prompts.
+    if is_elevated() {
+        return set_elevated_autostart(enabled);
+    }
+
     let cmd_wide = if enabled {
         Some(wide(&format!("\"{}\" --minimized", current_exe_path()?)))
     } else {
@@ -205,59 +240,150 @@ pub fn set_autostart(enabled: bool) -> Result<bool, String> {
     Ok(get_autostart())
 }
 
-/// Check whether the native Windows Task Scheduler elevated logon task (`ArbiterElevatedBoot`)
+fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Build an official Windows Task Scheduler 1.2 XML definition for silent elevated logon startup.
+/// Explicitly disables battery-start blocks and the default 72-hour execution timeout so Quasar
+/// starts reliably on laptops and desktops alike and stays running continuously.
+pub fn build_logon_task_xml(exe_path: &str) -> Result<String, String> {
+    if exe_path.is_empty() || exe_path.contains('"') || exe_path.chars().any(char::is_control) {
+        return Err("Executable path cannot be safely registered in Task Scheduler".into());
+    }
+    let work_dir = std::path::Path::new(exe_path)
+        .parent()
+        .and_then(|p| p.to_str())
+        .unwrap_or("");
+    let exe_esc = xml_escape(exe_path);
+    let dir_esc = xml_escape(work_dir);
+    let work_dir_tag = if dir_esc.is_empty() {
+        String::new()
+    } else {
+        format!("\n      <WorkingDirectory>{dir_esc}</WorkingDirectory>")
+    };
+    Ok(format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Starts Quasar silently elevated in the System Tray on Windows logon.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{exe_esc}</Command>
+      <Arguments>--minimized</Arguments>{work_dir_tag}
+    </Exec>
+  </Actions>
+</Task>
+"#
+    ))
+}
+
+/// Check whether the native Windows Task Scheduler elevated logon task (`QuasarElevatedBoot`)
 /// is installed (zero UAC prompt at Windows login).
 pub fn get_elevated_autostart() -> bool {
     super::run_system("schtasks.exe", &["/Query", "/TN", ELEVATED_TASK_NAME]).is_ok()
 }
 
-/// Create or remove the native Windows Task Scheduler `/SC ONLOGON /RL HIGHEST` task
-/// (`ArbiterElevatedBoot`) so Arbiter launches silently elevated at login without UAC prompts.
-pub fn set_elevated_autostart(enabled: bool) -> Result<bool, String> {
+/// Register the silent elevated Windows logon task (`QuasarElevatedBoot`) for an explicit `.exe` path.
+/// Used by both the in-app Portable/Installed startup toggle and the Setup Installer.
+pub fn register_startup_task_for_exe(exe_path: &str) -> Result<bool, String> {
     if !is_elevated() {
         return Err(
-            "Administrator privileges are required to configure Auto-Elevate at Login (Task Scheduler /RL HIGHEST)".into(),
+            "Administrator privileges are required to configure Start with Windows (Task Scheduler HighestAvailable)".into(),
         );
     }
+    let xml = build_logon_task_xml(exe_path)?;
+    // Write UTF-16LE with BOM so schtasks.exe parses international paths cleanly.
+    let mut utf16_bytes = Vec::with_capacity(2 + xml.len() * 2);
+    utf16_bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for u in xml.encode_utf16() {
+        utf16_bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    let tmp_path = std::env::temp_dir().join(format!("quasar-task-{}.xml", std::process::id()));
+    std::fs::write(&tmp_path, &utf16_bytes)
+        .map_err(|e| format!("Failed writing temporary Task Scheduler XML: {e}"))?;
+    let tmp_str = tmp_path.to_string_lossy().into_owned();
+    let res = super::run_system(
+        "schtasks.exe",
+        &["/Create", "/F", "/TN", ELEVATED_TASK_NAME, "/XML", &tmp_str],
+    );
+    let _ = std::fs::remove_file(&tmp_path);
+    res?;
+
+    // Remove any legacy HKCU\Run entry so Windows does not attempt a duplicate blocked launch.
+    delete_legacy_hkcu_run();
+
+    if !get_elevated_autostart() {
+        return Err(format!(
+            "Task Scheduler did not report '{ELEVATED_TASK_NAME}' after creation"
+        ));
+    }
+    Ok(true)
+}
+
+/// Remove the elevated logon task (`QuasarElevatedBoot`) and any legacy `HKCU\Run\Quasar` entry.
+pub fn unregister_startup_task() -> Result<bool, String> {
+    if !is_elevated() {
+        return Err(
+            "Administrator privileges are required to remove the Start with Windows task".into(),
+        );
+    }
+    if get_elevated_autostart() {
+        super::run_system("schtasks.exe", &["/Delete", "/F", "/TN", ELEVATED_TASK_NAME])?;
+    }
+    delete_legacy_hkcu_run();
+    if get_elevated_autostart() {
+        return Err(format!(
+            "Task Scheduler still reports '{ELEVATED_TASK_NAME}' after deletion"
+        ));
+    }
+    Ok(false)
+}
+
+/// Create or remove the native Windows Task Scheduler logon task (`QuasarElevatedBoot`)
+/// pointing at the currently running executable (works for both Portable and Installed builds).
+pub fn set_elevated_autostart(enabled: bool) -> Result<bool, String> {
     if enabled {
         let exe = current_exe_path()?;
-        if exe.is_empty() || exe.contains('"') || exe.chars().any(char::is_control) {
-            return Err("Current executable path cannot be safely registered in Task Scheduler".into());
-        }
-        let target = format!("\"{exe}\" --minimized");
-        super::run_system(
-            "schtasks.exe",
-            &[
-                "/Create",
-                "/F",
-                "/TN",
-                ELEVATED_TASK_NAME,
-                "/SC",
-                "ONLOGON",
-                "/RL",
-                "HIGHEST",
-                "/TR",
-                &target,
-            ],
-        )?;
-        let verified = get_elevated_autostart();
-        if !verified {
-            return Err(format!(
-                "Task Scheduler did not report '{ELEVATED_TASK_NAME}' after creation"
-            ));
-        }
-        Ok(true)
+        register_startup_task_for_exe(&exe)
     } else {
-        if get_elevated_autostart() {
-            super::run_system("schtasks.exe", &["/Delete", "/F", "/TN", ELEVATED_TASK_NAME])?;
-        }
-        let verified = get_elevated_autostart();
-        if verified {
-            return Err(format!(
-                "Task Scheduler still reports '{ELEVATED_TASK_NAME}' after deletion"
-            ));
-        }
-        Ok(false)
+        unregister_startup_task()
     }
 }
 
@@ -291,5 +417,19 @@ mod tests {
             );
         }
         println!("Elevated autostart ({ELEVATED_TASK_NAME}) present={current}");
+    }
+
+    #[test]
+    fn logon_task_xml_escapes_paths_and_disables_battery_and_timeout_blocks() {
+        let xml = build_logon_task_xml(r"C:\Apps\R&D\Quasar-Portable.exe").unwrap();
+        assert!(xml.contains("<RunLevel>HighestAvailable</RunLevel>"));
+        assert!(xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
+        assert!(xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"));
+        assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        assert!(xml.contains("<Arguments>--minimized</Arguments>"));
+        assert!(xml.contains(r"<Command>C:\Apps\R&amp;D\Quasar-Portable.exe</Command>"));
+        assert!(xml.contains(r"<WorkingDirectory>C:\Apps\R&amp;D</WorkingDirectory>"));
+        assert!(build_logon_task_xml(r#"C:\bad"path.exe"#).is_err());
+        assert!(build_logon_task_xml("").is_err());
     }
 }

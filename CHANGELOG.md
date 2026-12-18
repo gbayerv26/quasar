@@ -2,6 +2,18 @@
 
 All notable changes to **Quasar** are documented here.
 
+## [2.1.0] — Native Pure-Rust Windows Installer, Bulletproof Windows Startup (Portable & Installed) & Landing Refresh
+
+### Reliable Start with Windows (Portable & Installed)
+- **Battery-Safe, Zero-UAC Task Scheduler Startup:** Replaced legacy `HKCU\Run` (which Windows silently skips for elevated apps) and basic `schtasks` flags (which blocked laptop battery boot and enforced a 72-hour kill timeout) with an official Windows Task Scheduler 1.2 XML registration (`QuasarElevatedBoot`: `HighestAvailable`, `DisallowStartIfOnBatteries=false`, `StopIfGoingOnBatteries=false`, `ExecutionTimeLimit=PT0S`, `--minimized`).
+- **Works Identically on Portable & Installed Builds:** Both `Quasar-v2.1.0-Portable.exe` (via **Settings → Start with Windows**) and `Quasar-v2.1.0-Setup.exe` share the exact same tested startup engine, automatically cleaning up legacy `HKCU\Run` keys so Quasar starts silently in the tray on every Windows boot.
+
+### 100% Pure Rust Windows Setup Installer (`Quasar-v2.1.0-Setup.exe`)
+- **Self-Contained Liquid Glass Setup Wizard:** Built natively in Rust with zlib-compressed embedded payload — installs to `C:\Program Files\Quasar`, creates Start Menu & Desktop shortcuts, enables silent Start with Windows out of the box, registers Windows Add/Remove Programs (`uninstall.exe --uninstall`), and supports `--silent` unattended install.
+
+### Product Landing Page Refresh
+- **Redesigned `README.md`:** Showcases the real OS & performance research behind Quasar (ProBalance 3.5, TMO-inspired SmartTrim 2.5, Hardware EPP, SSD-safe care, Bufferbloat/BBR2, and the ~14 MB native DX12 GPU cockpit) in clear human language alongside direct v2.1.0 Setup & Portable downloads.
+
 ## [2.0.0] — 100% Pure Rust Native Runtime, iOS Liquid Glass & Plain-English Guides
 
 ### 100% Pure Rust Migration (Zero WebView2 / Zero Tauri / Zero JS)

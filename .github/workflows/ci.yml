@@ -44,24 +44,27 @@ jobs:
       - name: Run Rust unit & Windows Ring-3 tests
         run: cargo test --lib
 
-      - name: Build optimized release binary
+      - name: Build optimized Portable & Setup release binaries
         shell: pwsh
         run: |
           $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/user --remap-path-prefix=$PWD=/src"
           cargo build --release --bin quasar
+          cargo build --release --bin quasar-setup --features installer-embed
 
-      - name: Verify release executable artifact
+      - name: Verify release executable artifacts
         shell: pwsh
         run: |
-          $exe = Join-Path "target/release" "quasar.exe"
-          if (-not (Test-Path $exe)) {
-            Write-Error "Release binary missing at $exe"
-            exit 1
-          }
-          $item = Get-Item $exe
-          $sizeMb = [math]::Round($item.Length / 1MB, 2)
-          Write-Host "Verified quasar.exe ($sizeMb MB)"
-          if ($item.Length -le 0) {
-            Write-Error "Release binary is empty"
-            exit 1
+          foreach ($name in @("quasar.exe", "quasar-setup.exe")) {
+            $exe = Join-Path "target/release" $name
+            if (-not (Test-Path $exe)) {
+              Write-Error "Release binary missing at $exe"
+              exit 1
+            }
+            $item = Get-Item $exe
+            $sizeMb = [math]::Round($item.Length / 1MB, 2)
+            Write-Host "Verified $name ($sizeMb MB)"
+            if ($item.Length -le 0) {
+              Write-Error "Release binary $name is empty"
+              exit 1
+            }
           }

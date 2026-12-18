@@ -6,7 +6,7 @@
 
 ---
 
-**Project:** Quasar
+**Project:** Arbiter
 **Generated:** 2026-12-05 10:36:45
 **Category:** General
 **Token files:** `tokens.json` (W3C Design Tokens Community Group JSON).

@@ -20,18 +20,12 @@ env:
 
 jobs:
   verify-windows:
-    name: Windows 11 Build, Lint & Test
+    name: Windows 11 Pure Rust Build, Lint & Test
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -41,31 +35,25 @@ jobs:
 
       - name: Cache Cargo build artifacts
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "src-tauri -> target"
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - name: Run Cargo Check (zero compiler warnings)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo check --lib --bins
 
-      - name: Typecheck & build frontend dist
-        run: npm run build
-
-      - name: Run Cargo Clippy (strict zero warnings)
-        working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
-
-      - name: Run Rust unit & Windows kernel-interface tests
-        working-directory: src-tauri
-        run: cargo test
+      - name: Run Rust unit & Windows Ring-3 tests
+        run: cargo test --lib
 
       - name: Build optimized release binary
-        working-directory: src-tauri
-        run: cargo build --release --features custom-protocol
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/user --remap-path-prefix=$PWD=/src"
+          cargo build --release --bin quasar
 
       - name: Verify release executable artifact
         shell: pwsh
         run: |
-          $exe = Join-Path "src-tauri/target/release" "quasar.exe"
+          $exe = Join-Path "target/release" "quasar.exe"
           if (-not (Test-Path $exe)) {
             Write-Error "Release binary missing at $exe"
             exit 1

@@ -1,229 +1,213 @@
 # Quasar — Systems Architecture
 
-> Technical specification of Quasar's Ring-3 Windows 11 kernel-interface layer, adaptive governor state machine, Tauri v2 IPC pipeline, and native Fluent 2 / WebGL2 frontend.
+> Technical specification of Quasar's **100% pure Rust** Windows 11 desktop architecture: `eframe 0.38.1` + `egui 0.38.1` + `wgpu 30.0.2` (DirectX 12 / FXC), separated `TelemetryCollector` & `EngineInner` mutexes, Ring-3 Win32/NT kernel-interface layer, native WGSL GPU pipelines, `tray-icon 0.28`, and `winresource 0.1` UAC manifest.
+
+There is **no Tauri, no WebView2, no Chromium, no IPC JSON bridge, and no JS/TS/HTML/CSS** in the current codebase. Every UI widget, chart, 3D shader, system tray menu, and Windows API call compiles into one native Rust binary (`quasar`).
 
 ---
 
-## 1. Architectural Thesis & Design Constraints
+## 1. High-Level Runtime Architecture
 
-Quasar is designed around three systems engineering constraints on modern Windows 11 (`22H2–25H2+`):
-
-1. **Zero Ring-0 Drivers**: Custom `.sys` kernel drivers break HVCI (Memory Integrity) and trigger kernel anti-cheat blocks unless EV/WHQL attestation-signed, while increasing BSOD risk. Modern Windows NT exposes scheduling classes, EcoQoS (`ProcessPowerThrottling`), Soft CPU Sets (`SetProcessDefaultCpuSets`), I/O & Memory Priorities, Job Object CPU Rate Caps, Standby List purges, Power Overlays, and hardware `PERFEPP` directly to Ring 3 via `kernel32.dll`, `ntdll.dll`, and `powrprof.dll`.
-2. **Sub-Millisecond Telemetry Overhead**: Polling WMI (`Win32_Process` / `CIM_Processor`) or spawning PowerShell subprocesses consumes several percent of CPU and allocates megabytes per second. Quasar samples the entire OS process table and per-core performance counters in **two native `NtQuerySystemInformation` syscalls per tick**, keeping resident CPU overhead under `0.5%`.
-3. **Reversible, Explainable Governance**: Every automated heuristic uses entry/exit hysteresis, snapshots prior kernel process attributes before mutating state, and writes an auditable `LedgerEntry` with a typed `UndoPayload`.
-
----
-
-## 2. End-to-End Data & Control Flow
-
-```mermaid
-flowchart TD
-    subgraph Kernel["Windows 11 NT Kernel & Hardware Interfaces"]
-        NT5["NtQuerySystemInformation (Class 5: Processes)"]
-        NT8["NtQuerySystemInformation (Class 8: Core & DPC Perf)"]
-        NT80["NtQuerySystemInformation / Set (Class 80: Standby List)"]
-        PWR["powrprof.dll (Power Overlays, Schemes & PERFEPP)"]
-        TOP["GetLogicalProcessorInformationEx & CpuSet Info"]
-        CTL["Win32 & NT Process Controls (Priority, EcoQoS, IO, Mem, CpuSets, JobCap)"]
-        DWM["user32 / dwmapi / Registry (Foreground Window, Idle, Mica & Accent)"]
-    end
-
-    subgraph Sys["Rust Kernel-Interface Layer (src-tauri/src/sys/)"]
-        TC["TelemetryCollector (Delta CPU, Faults/s, IO/s)"]
-        TD["HardwareTopology Discovery"]
-        SH["Protected Process Shield & RAII Handle Guards"]
-        JM["JobCapManager (Owned Win32 Job Handles)"]
-    end
-
-    subgraph Gov["Adaptive Governor Brain (src-tauri/src/governor/)"]
-        AP["Autopilot Coordinator Thread (Configurable Tick Loop)"]
-        PB["ProBalance 2.0 (Hysteresis CPU & IO Restraint)"]
-        ST["SmartTrim 2.0 (Cold Fault-Guarded Memory Governor)"]
-        EN["Adaptive Silicon Energy & EPP Governor"]
-        RL["Persistent Rule Engine (Fingerprint Deduplicated)"]
-        LG["Decision Ledger Ring Buffer (500 Entries + UndoPayload)"]
-        CF["Atomic Config Store (%APPDATA%/Arbiter/config.json)"]
-    end
-
-    subgraph UI["Tauri v2 + React 19 + Three.js Frontend (src/)"]
-        IPC["Typed Tauri IPC (24 Commands & 3 Event Streams)"]
-        CVS["HTML5 Canvas 120s Telemetry Ring Chart"]
-        WEBGL["3D Silicon Topology Lab (WebGL2 + 2D Matrix)"]
-        DECK["Process Control Deck, Memory, Energy & Ledger Views"]
-    end
-
-    TOP --> TD
-    NT5 --> TC
-    NT8 --> TC
-    NT80 --> TC
-    PWR --> TC
-    DWM --> TC
-
-    TD --> AP
-    TC --> AP
-    CF <--> AP
-
-    AP --> RL
-    AP --> PB
-    AP --> ST
-    AP --> EN
-
-    RL --> SH
-    PB --> SH
-    ST --> SH
-    EN --> PWR
-    SH --> CTL
-    SH --> JM
-    JM --> CTL
-    ST --> NT80
-
-    RL --> LG
-    PB --> LG
-    ST --> LG
-    EN --> LG
-
-    AP -->|"arbiter://telemetry"| IPC
-    LG -->|"arbiter://ledger"| IPC
-    AP -->|"arbiter://theme"| IPC
-    IPC <-->|"invoke (Result<T, String>)"| AP
-
-    IPC --> CVS
-    IPC --> WEBGL
-    IPC --> DECK
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│                             quasar.exe (Ring-3)                            │
+│  winresource manifest: requireAdministrator + PerMonitorV2 DPI awareness   │
+├────────────────────────────────────────────────────────────────────────────┤
+│  UI Thread (eframe 0.38.1 / egui 0.38.1 / wgpu 30.0.2 on DX12 + FXC)       │
+│  • QuasarApp (`src/app.rs`) — root state, async worker spawner, tray hook  │
+│  • Custom frameless TitleBar + Dual-Mode Shell (Standard Dock / Pro Rail)  │
+│  • 10 Views + 4-Step Ignition Wizard (`src/ui/views/*.rs`)                 │
+│  • WGSL GPU Pass Pipelines (`src/gpu/singularity.rs`, `silicon_die.rs`)    │
+│  • Native System Tray (`src/tray.rs` via `tray-icon 0.28`)                 │
+├───────────────────────▲───────────────────────────┬────────────────────────┤
+│  std::sync::mpsc      │ EngineEvent / AppMsg      │ std::thread::spawn     │
+│  (request_repaint)    │                           │ (non-blocking actions) │
+├───────────────────────┴───────────────────────────▼────────────────────────┤
+│                        ArbiterEngine (`src/governor/autopilot.rs`)         │
+│  • topology: HardwareTopology (immutable after startup)                    │
+│  • privileges: PrivilegeStatus                                             │
+│  • collector: Mutex<TelemetryCollector>   <── slow OS probes stay here     │
+│  • inner: Mutex<EngineInner>              <── fast state, rules, ledger    │
+│      ├─ config: ArbiterConfig (`%APPDATA%\Arbiter\config.json`)            │
+│      ├─ latest_snapshot: TelemetrySnapshot                                 │
+│      ├─ ledger: DecisionLedger (500-entry ring buffer + typed UndoAction)  │
+│      ├─ probalance: ProBalanceGovernor                                     │
+│      ├─ smart_trim: SmartTrimGovernor                                      │
+│      ├─ energy: EnergyGovernor                                             │
+│      ├─ rules: RuleEngine                                                  │
+│      ├─ jobs: JobCapManager                                                │
+│      └─ last_theme: WindowsThemeInfo                                       │
+├────────────────────────────────────────────────────────────────────────────┤
+│                Windows 11 Ring-3 Interface (`src/sys/*.rs`)                │
+│  All `unsafe` Win32 / NT FFI isolated here; guarded by `safety::guard()`   │
+│  NtQuery/SetSystemInformation · DXGI · NVML/ADL2 · IOCTL · PowerProf · DWM │
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 3. Layer-by-Layer Engineering Breakdown
+## 2. Technology Stack & Key Crates (`Cargo.toml`)
 
-### 3.1 `src-tauri/src/sys/` — Unsafe-Isolated Kernel Interface
+| Crate | Version | Role |
+| --- | --- | --- |
+| `eframe` | `0.38.1` | Native windowing, event loop, and `egui_wgpu` integration (`wgpu`, `default_fonts`, `accesskit`, `clipboard`) |
+| `egui` | `0.38.1` | Immediate-mode UI, custom HUD cards, tables, popovers, synchronized waveform charts |
+| `wgpu` *(via `eframe`)* | `30.0.2` | Custom WGSL compute/render passes on DirectX 12 (`Dx12Compiler::Fxc`) |
+| `bytemuck` | `1` | Zero-copy GPU uniform & vertex buffer casting (`Pod`, `Zeroable`) |
+| `glam` | `0.29` | 3D camera, matrix, and vector math for Singularity & Silicon Micro-Die |
+| `image` | `0.25` | Embedded PNG decoding for window & tray icons (`png` feature only) |
+| `serde` / `serde_json` | `1` | Config persistence and Diagnostics JSON export |
+| `rfd` | `0.15` | Native Windows Save/Open dialogs (Diagnostics JSON export) |
+| `raw-window-handle` | `0.6` | Extracts raw Win32 `HWND` for DWM Mica/Acrylic & rounded corners |
+| `tray-icon` | `0.28` | Native Windows System Tray icon and context menu (Windows only) |
+| `windows` | `0.58` | Typed Win32 bindings (DWM, DXGI, IP Helper, JobObjects, Memory, Power, Registry, Security, Storage, Threading, Shell, UI) |
+| `winresource` | `0.1` | Build-time icon + XML manifest (`requireAdministrator` + `PerMonitorV2`) |
 
-All raw FFI declarations, struct layouts, and `unsafe` blocks are encapsulated in `sys/`:
-
-| Module | Primary Windows APIs | Architectural Responsibility |
-| :--- | :--- | :--- |
-| `types.rs` | `serde` (`rename_all = "camelCase"`) | Canonical Rust definitions matching `docs/IPC_CONTRACT.md` verbatim. |
-| `safety.rs` | Pure Rust classifier & glob matcher | Hardcoded Protected Process Shield (`is_protected_process`) and zero-regex `*`/`?` case-insensitive pattern matching (`matches_pattern`). |
-| `nt.rs` | `ntdll.dll` (`NtQuerySystemInformation`, `NtSetSystemInformation`, `NtQueryInformationProcess`, `NtSetInformationProcess`) | Minimal `#[repr(C)]` native NT struct definitions and 8-byte aligned dynamic buffer (`AlignedBuf`) resizing on `STATUS_INFO_LENGTH_MISMATCH`. |
-| `privileges.rs` | `OpenProcessToken`, `GetTokenInformation`, `LookupPrivilegeValueW`, `AdjustTokenPrivileges`, `ShellExecuteW` | Detects elevation, enables `SeDebugPrivilege`, `SeIncreaseBasePriorityPrivilege`, `SeIncreaseWorkingSetPrivilege`, `SeProfileSingleProcessPrivilege`, handles `"runas"` relaunch, and manages `HKCU\...\Run\Quasar`. |
-| `topology.rs` | `GetLogicalProcessorInformationEx`, `GetSystemCpuSetInformation`, `GlobalMemoryStatusEx`, Registry | Correlates logical processor indices to Windows `CpuSetId` values, SMT sibling pairs, Intel Hybrid `EfficiencyClass`, L2/L3 cache domains (AMD CCDs), and NUMA nodes. |
-| `telemetry.rs` | `NtQuerySystemInformation(5, 8)`, `CallNtPowerInformation`, `GetForegroundWindow`, `GetLastInputInfo` | Resizes contiguous byte buffers dynamically on `STATUS_INFO_LENGTH_MISMATCH` (`0xC0000004`), computes time-normalized per-PID CPU %, $\Delta\text{page faults/s}$, $\Delta\text{I/O KB/s}$, per-core CPU/DPC %, and MHz clocks. |
-| `process_ctl.rs` | `SetPriorityClass`, `SetProcessInformation`, `NtSetInformationProcess`, `SetProcessDefaultCpuSets` | Captures pre-mutation `SavedProcessState` for Undo, enforces Protected Process Shield, blocks `REALTIME_PRIORITY_CLASS`, and mutates Priority, EcoQoS, I/O Priority (`33`), Memory Priority (`1..=5`), and Soft CPU Sets via RAII `HANDLE` guards. |
-| `jobs.rs` | `CreateJobObjectW`, `SetInformationJobObject`, `AssignProcessToJobObject` | Owns anonymous Job Object handles in `JobCapManager`, applying `JOBOBJECT_CPU_RATE_CONTROL_ENABLE \| JOBOBJECT_CPU_RATE_CONTROL_HARD_CAP` (`CpuRate = pct * 100`) and pruning exited PIDs each tick. |
-| `memory.rs` | `GlobalMemoryStatusEx`, `K32GetPerformanceInfo`, `NtQuerySystemInformation(80)`, `NtSetSystemInformation(80)`, `SetProcessWorkingSetSizeEx` | Reads physical/commit memory metrics plus the 8-bucket Standby List breakdown (when elevated), performs guarded per-PID working-set trims, and invokes `MemoryPurgeLowPriorityStandbyList` (`5`) or `MemoryPurgeStandbyList` (`4`). |
-| `power.rs` | `PowerEnumerate`, `PowerGetActiveScheme`, `PowerSetActiveScheme`, `PowerRead/WriteAC/DCValueIndex`, `GetProcAddress`, `SetThreadExecutionState` | Dynamically resolves undocumented `PowerGetEffectiveOverlayScheme` and `PowerSetActiveOverlayScheme` exports from `powrprof.dll` at runtime (ensuring compatibility across Windows SDK versions), tunes `PERFEPP`, and manages Keep-Awake state. |
-| `theme.rs` | `RegGetValueW` (`Personalize`, `DWM`) | Reads `AppsUseLightTheme` and converts Windows' `ABGR` `AccentColor` `DWORD` into `#RRGGBB`. |
-
----
-
-### 3.2 `src-tauri/src/governor/` — Deterministic Adaptive State Machine
-
-A single dedicated background thread in `autopilot.rs` drives all closed-loop governance on each `sample_interval_ms` tick (`500–5000 ms`, default `1000 ms`):
-
-1. **Rule Engine (`rules.rs`)**:
-   - Evaluates enabled `ProcessRule` patterns against live processes.
-   - Supports `ecoQos: "backgroundOnly"`, dynamically enabling `EXECUTION_SPEED` throttling when a matching app leaves foreground focus and lifting it immediately when focused.
-   - Deduplicates kernel syscalls by caching applied state fingerprints keyed by `(pid, is_foreground, rule_revision)`.
-2. **ProBalance 2.0 (`probalance.rs`)**:
-   - **Restraint Gate**: Requires `total_cpu_pct >= probalance_system_load_pct` (default `55%`) AND target process `cpu_pct >= probalance_cpu_threshold_pct` (default `25%`) for **2 consecutive ticks**, while excluding foreground, protected, and rule-exempt (`excludeProbalance`) processes.
-   - **Action**: Captures `SavedProcessState`, applies `BelowNormal` priority (plus `EcoQoS` and `IoPriorityLow` if configured), and logs to the Decision Ledger.
-   - **Release Hysteresis**: Restores exact saved attributes **immediately** if the process becomes foreground, or after **3 consecutive ticks** below `threshold * 0.5`, or when system-wide CPU drops below `system_load_pct - 15%`.
-3. **SmartTrim 2.0 (`smart_trim.rs`)**:
-   - **Anti-Thrash Coldness Guard**: Never touches foreground, protected, or `excludeSmartTrim` processes. Requires `memory.load_pct >= smart_trim_pressure_pct` (default `80%`), `working_set_mb >= smart_trim_min_working_set_mb` (default `256 MB`), `cpu_pct < 2.0%`, `page_faults_per_sec <= smart_trim_max_faults_per_sec` (default `5.0/s`), and a `120s` per-PID cooldown.
-   - **Two-Stage Escalation**: First demotes `ProcessMemoryPriority` to `2` (`MEMORY_PRIORITY_LOW`) so the NT Memory Manager reclaims cold pages organically; only invokes `SetProcessWorkingSetSizeEx` if memory pressure reaches `>= threshold + 5%` while the process remains cold.
-4. **Config Persistence (`config.rs`)**:
-   - Writes serialized JSON to `%APPDATA%\Arbiter\config.json.tmp` and atomically renames over `config.json` to prevent partial/corrupted files on power loss.
+Release profile (`Cargo.toml`): `opt-level = 3`, `lto = "thin"`, `panic = "abort"`, `strip = true`.
 
 ---
 
-## 4. Adaptive Workload & Silicon Energy State Machine
+## 3. Lean GPU, Font & Memory Configuration
 
-`governor::energy` classifies workstation activity from live telemetry (`total_cpu_pct`, foreground/child build tree CPU usage, `power.idle_seconds`, `power.on_ac_power`, and `power.battery_saver`) with multi-tick transition hysteresis so Windows Power Overlays and CPU `PERFEPP` registers never oscillate rapidly.
+### DX12-Only `wgpu` Setup (`src/main.rs`)
+To avoid loading Vulkan, OpenGL, and DXC compiler DLLs alongside DX12:
+- `instance_descriptor.backends`: `wgpu::Backends::DX12` (overrideable via `WGPU_BACKEND` env var).
+- `instance_descriptor.backend_options.dx12.shader_compiler`: `wgpu::Dx12Compiler::Fxc`.
+- `power_preference`: `wgpu::PowerPreference::LowPower` (overrideable via env).
+- `device_descriptor`: `max_texture_dimension_2d: 4096`, `memory_hints: wgpu::MemoryHints::MemoryUsage`.
+- `surface`: `SurfaceConfig::LOW_LATENCY`.
+- `instance_descriptor.flags`: `wgpu::InstanceFlags::empty()` in release builds.
 
-```mermaid
-stateDiagram-v2
-    [*] --> Interactive
+### Fonts & Working-Set Hygiene (`src/app.rs`)
+- Loads native Windows fonts (`Segoe UI` / `SegUIVar.ttf` + `CascadiaMono.ttf` / `consola.ttf`) via `egui::FontDefinitions::empty()`, dropping unused bundled fallback fonts (`Ubuntu-Light`, `Hack`, `NotoEmoji`, `emoji-icon-font`) to cut resident RAM.
+- Runs a one-shot `SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0)` trim **3 seconds** after startup once shader compilation and font upload settle, and again every time the window minimizes to the System Tray.
 
-    state "Interactive Desktop (Balanced Overlay, EPP ~35-45)" as Interactive
-    state "Heavy Compute / Build (Best Performance Overlay, EPP ~10-15 on AC)" as HeavyCompute
-    state "Idle / Away (Best Power Efficiency Overlay, EPP ~80)" as Idle
-    state "Battery Saving (Best Power Efficiency Overlay, EPP ~80-85)" as BatterySaving
+### Offscreen GPU Target Lifecycle
+- When leaving the `CPU Micro-Die` view, `SiliconDieGpuResources::release_offscreen(&device)` frees its offscreen depth/color textures.
+- When hiding to the System Tray, **both** `SingularityGpuResources` and `SiliconDieGpuResources` release their offscreen textures and `ui_active` flips to `false`, dropping GPU work to `0%`.
 
-    Interactive --> HeavyCompute : Sustained CPU >= 70% or active foreground compute tree
-    HeavyCompute --> Interactive : Aggregate CPU < 45% for hysteresis window & user active
+---
 
-    Interactive --> Idle : idleSeconds >= idleSaverSeconds & low CPU load
-    HeavyCompute --> Idle : Build finishes & idleSeconds >= idleSaverSeconds
-    Idle --> Interactive : Keyboard / mouse input (idleSeconds resets)
+## 4. Concurrency & Mutex Separation (`ArbiterEngine`)
 
-    Interactive --> BatterySaving : Switched to DC with Battery Saver or Quiet intent
-    HeavyCompute --> BatterySaving : Unplugged into Battery Saver / Quiet intent
-    Idle --> BatterySaving : DC power transition under Battery Saver
-    BatterySaving --> Interactive : AC power restored or Battery Saver cleared
+A key architectural invariant in `src/governor/autopilot.rs`:
+
+- `collector: Mutex<TelemetryCollector>` holds OS sampling state (previous CPU/DPC/process counters, DXGI/NVML/ADL2 GPU handles, cached storage/network probes).
+- `inner: Mutex<EngineInner>` holds governor state, `ArbiterConfig`, `latest_snapshot`, `DecisionLedger`, `JobCapManager`, and `last_theme`.
+
+In `run_single_tick()`:
+1. Briefly lock `inner` only to copy `(keep_awake, network_probe_enabled)`.
+2. Lock `collector` and call `collector.sample(...)` **outside** `inner`. Slow OS probes never block the UI thread or action worker threads.
+3. Release `collector`, lock `inner`, run the ordered governor pipeline (`jobs.prune_dead` → `energy.classify_workload` → `rules` → `probalance` → `smart_trim` → `energy.apply_if_needed`), enrich process metadata, and store `latest_snapshot`.
+4. Send `EngineEvent::Telemetry`, `EngineEvent::Ledger`, and (if changed) `EngineEvent::Theme` over `std::sync::mpsc` and call `egui::Context::request_repaint()` only when `ui_active` is `true`.
+
+Background thread `"arbiter-governor"` sleeps in **200 ms slices** for prompt shutdown or wakeup on restore from tray. When hidden and idle (`CPU < 45%`, `RAM < 78%`, zero restrained processes), polling backs off to `sample_interval_ms.max(2500)`.
+
+All user-initiated slow operations (DNS benchmark, storage health query, startup scan, power plan enumeration, NIC/TCP edits, process actions, calibration apply, restore defaults) run on spawned worker threads and report back via `AppMsg` variants in `QuasarApp::drain_messages`.
+
+---
+
+## 5. WGSL GPU Render Pipelines (`src/gpu/`)
+
+### `src/gpu/singularity.rs` — Singularity × 5D Tesseract Bulk
+8-stage custom `egui_wgpu::CallbackTrait` pipeline rendered inside the Command Deck stage:
+1. **Pass 1 (Geodesic Cache):** 84-step Schwarzschild geodesic integrator baked into 3 MRT `Rgba16Float` targets with 8-tap Golden-Angle Vogel-Disk SSAA across the Event Horizon & Photon Ring band.
+2. **Pass 2 (Accretion Plasma):** Dual-epoch logarithmic-spiral Keplerian plasma using a prebaked `256×256` 4-channel seamless periodic turbulence texture, physical linear-HDR blackbody radiation, relativistic Doppler beaming, and 3D flared volumetric corona.
+3. **Passes 3–6 (HDR Bloom):** 3-level Dual-Kawase bloom pyramid (`1/2 → 1/4 → 1/8`).
+4. **Pass 7 (Composite & Tone Map):** Native high-DPI composite with analytical Event Horizon, Einstein Photon Ring (DPC shimmer), gravitationally lensed starfield/nebula, intervention shockwave caustic ring, anamorphic streak, vignette, and Cinema AgX tone mapping. Supports up to `16` liquid-glass lens regions when `SurfaceMaterial::IosGlass` is active.
+5. **Pass 8 (3D Additive Overlay):** 5D Penteract (32 vertices, 80 edges) + inner 4D Tesseract (16 vertices, 32 edges) + 48 bulk light-strings + up to 28 orbiting process satellites + up to 16 Event Horizon infall spirals with curved wake trails.
+
+Frame pacing: `16 ms` (`60 FPS`) interacting, `33 ms` (`30 FPS`) AC idle, `41 ms` (`~24 FPS`) battery idle, paused when hidden/stopped.
+
+### `src/gpu/silicon_die.rs` — 3D Silicon Micro-Die
+Depth-buffered offscreen 3D lithography renderer derived directly from `HardwareTopology`:
+- PCB substrate with differential traces & Pin-1 fiducial, titanium IHS bezel, CCD pedestals & metallic I/O die, instanced decoupling caps (`MAX_CAPS = 256`).
+- Live Gaussian thermal & load heatmap shader (`MAX_HEAT_CORES = 64`).
+- Instanced micro-etched core tiles (`MAX_CORES = 256`) with elevation, L1/ALU etching, animated L3 ring & cross-CCD fabric pulses, and selected-core reticle.
+
+Frame pacing: `16 ms` (`60 FPS`) dragging, `33 ms` (`30 FPS`) AC idle, `50 ms` (`20 FPS`) battery idle.
+
+---
+
+## 6. Windows 11 Ring-3 Interface Layer (`src/sys/`)
+
+Every `unsafe` Win32/NT call lives inside `src/sys/`. All mutators pass `safety::guard(pid, name)` before acting.
+
+| Module | Verified Windows APIs / Mechanisms | Responsibility |
+| --- | --- | --- |
+| `telemetry.rs` | `NtQuerySystemInformation` | Single-syscall process, per-core CPU/DPC/ISR, and system telemetry; `compute_vitality_score` & `dpc_alert` (`>= 5.0%`) |
+| `topology.rs` | `GetLogicalProcessorInformationEx` | Physical cores, SMT siblings, hybrid P/E efficiency classes, L3/CCD cache domains, NUMA nodes, Soft CPU Set preset resolution |
+| `memory.rs` | `NtSetSystemInformation`, `SetProcessWorkingSetSizeEx` | 8-priority Standby List (P0–P7) breakdown, safe low-priority (P0–P2) or emergency full Standby purge, guarded working-set trim |
+| `process_ctl.rs` | `SetPriorityClass`, `SetProcessInformation`, `NtSetInformationProcess`, `SetProcessDefaultCpuSets` | Priority class (blocks `Realtime`), EcoQoS (`ProcessPowerThrottling`), I/O priority, Memory Priority (`1–5`), Soft CPU Sets |
+| `jobs.rs` | `SetInformationJobObject` | Kernel Job Object CPU rate caps (`1–100%`) with automatic dead-PID pruning |
+| `power.rs` | `PowerSetActiveOverlayScheme`, `PowerWriteACValueIndex`, `PowerWriteDCValueIndex` | Windows 11 Power Overlay (`efficiency`/`balanced`/`performance`), power schemes, Intel/AMD Hardware `PERFEPP`, Keep-Awake |
+| `gpu.rs` | `CreateDXGIFactory`, dynamic `nvml.dll` & `atiadlxx.dll` | Read-only VRAM/util/temp/power/clock telemetry, DirectX HAGS/VBS/HVCI flags, per-app GPU preference routing |
+| `storage.rs` | `IOCTL_STORAGE_QUERY_PROPERTY`, `GetDiskFreeSpaceExW`, `fsutil.exe` | Physical drive discovery, NVMe/SSD/HDD type, TRIM state, DirectStorage BypassIO & 8dot3 queries, dry-run & safe cache cleaner (User Temp + optional shader cache) |
+| `network.rs` | `GetAdaptersAddresses`, `RegSetKeyValueW`, `netsh` | TCP stack controls (`BBR2`/`CUBIC`), MMCSS `NetworkThrottlingIndex`, dual-stack DNS/DoH benchmark & apply (Cloudflare, Quad9, Google, AdGuard), NIC properties, DSCP QoS policies, active sockets |
+| `startup.rs` | Windows `StartupApproved\Run` registry flags | Non-destructive startup app enable/disable using official 12-byte binary flags |
+| `privileges.rs` | `AdjustTokenPrivileges`, `GetTokenInformation`, `ShellExecuteW("runas")`, `schtasks.exe` | Token elevation check, 4 Ring-3 privileges, HKCU Run (`Quasar`) & Task Scheduler silent elevated logon task (`QuasarElevatedBoot`) |
+| `theme.rs` | `DwmSetWindowAttribute` | Light/Dark mode & accent color read, `DWMWA_SYSTEMBACKDROP_TYPE` (Acrylic for `liquidGlass`/`iosGlass`, Mica for `mica`, None for `solid`), `DWMWA_WINDOW_CORNER_PREFERENCE` (`DWMWCP_ROUND`) |
+| `safety.rs` | Pure Rust glob matcher | Immutable protected-process shield (OS, audio, compositor, Defender, anti-cheat, `arbiter.exe`, `quasar.exe`, `quasar-*.exe`) |
+
+---
+
+## 7. Repository Module Map
+
+```text
+build.rs                        # winresource icon + requireAdministrator + PerMonitorV2 manifest
+Cargo.toml                      # Pure Rust crate (`quasar` bin, `quasar_lib` lib, v2.0.0)
+assets/icons/                   # Embedded 32x32, 128x128 PNGs and icon.ico
+src/
+  main.rs                       # Entry point, lean DX12/FXC wgpu config, --minimized/--tray flags
+  lib.rs                        # Library crate exports
+  app.rs                        # QuasarApp state, async workers, fonts, frameless resize, shortcuts
+  tray.rs                       # Native Windows System Tray (`tray-icon 0.28`)
+  gpu/
+    mod.rs
+    singularity.rs              # 8-pass WGSL Gargantua × 5D Tesseract Bulk renderer
+    silicon_die.rs              # Offscreen 3D CPU Silicon Micro-Die renderer
+  governor/
+    mod.rs
+    autopilot.rs                # ArbiterEngine (split mutexes), tick loop, undo, restore defaults
+    config.rs                   # Validation, clamping, migration, atomic save (%APPDATA%\Arbiter\config.json)
+    probalance.rs               # ProBalance 3.5 (CPU/IO/Browser/Instance Balancer/Call-Aware/E-core steer)
+    smart_trim.rs               # SmartTrim 2.5 (Memory-Fit EWMA/MAD + PI pressure + refault backoff)
+    energy.rs                   # Workload classifier + Power Overlay / Hardware EPP governor
+    rules.rs                    # Persistent wildcard process rules engine
+    ledger.rs                   # 500-entry DecisionLedger ring buffer + typed UndoAction
+    calibration.rs              # 4-step Smart Calibration preview & apply pipeline
+  sys/                          # All Ring-3 Win32 / NT FFI (isolated unsafe boundary)
+  ui/
+    shell.rs                    # Dual-mode shell (Standard floating dock / Pro 228px rail) & toasts
+    titlebar.rs                 # 44px frameless titlebar, Vitality pill, Mode switch, close-to-tray dialog
+    theme.rs                    # Dark Obsidian / Light Frost tokens, 4 surface materials, 6 accent presets
+    charts.rs                   # Synchronized 4-panel live telemetry waveform deck
+    widgets.rs, icons.rs, format.rs
+    views/                      # 10 views + ignition_wizard.rs
+      command_deck.rs           # Standard orbital cockpit / Pro 61/39 bento
+      hardware_lab.rs           # CPU Micro-Die interactive view
+      processes.rs              # Full process table + Kernel Process Inspector
+      memory.rs                 # Standby P0–P7, SmartTrim 2.5 controls, Memory Explorer
+      storage.rs                # Drives, BypassIO, 8dot3, TRIM, safe cache cleaner
+      network.rs                # DNS/DoH benchmark, TCP stack, NIC properties, QoS, sockets
+      energy.rs                 # Overlays, PERFEPP sliders, IdleSaver, Power Plans
+      startup.rs                # Startup Apps + Per-App DirectX GPU routing
+      rules_ledger.rs           # Rule Editor + Explainable Decision Ledger
+      settings.rs               # Privilege matrix, Auto-Elevate, appearance, tuning, diagnostics, recovery
+      ignition_wizard.rs        # 4-step first-run Smart Calibration Wizard
 ```
 
-### Intent Mode Policy Matrix
-
-| User Intent Mode | Primary Optimization Target | Windows Power Overlay (AC) | Target `PERFEPP` (AC / DC) | ProBalance & Background Policy |
-| :--- | :--- | :--- | :--- | :--- |
-| **`adaptive`** *(Default)* | Dynamic transitions across `Interactive`, `HeavyCompute`, `Idle`, and `BatterySaving` | Tracks detected state (`balanced` / `performance` / `efficiency`) | `10–80` dynamic | Standard hysteresis + IdleSaver memory priority demotion |
-| **`focus`** | Zero UI, audio, or input micro-stutter during multitasking & calls | `balanced` | `30` / `50` | Strict foreground protection + background EcoQoS & Low I/O |
-| **`throughput`** | Sustained compilation, rendering, encoding, and local AI inference | `performance` | `0–10` / `35` | Protects foreground + active build/compute trees from demotion |
-| **`quiet`** | Minimal fan acoustics, cool silicon thermals, and battery longevity | `efficiency` | `80` / `85` | Broad background restraint + conservative boost ramp |
-
 ---
 
-## 5. UAC Elevation & Decision Ledger Undo Sequence
+## 8. Verification Commands
 
-Every state-changing command returns a `LedgerEntry` while storing a private `UndoPayload` inside `governor::ledger` (ring buffer capped at 500 entries) so users can inspect *why* an action occurred and revert it cleanly.
+```powershell
+# Type-check & strict lint (zero warnings)
+cargo +stable-x86_64-pc-windows-msvc clippy --all-targets -- -D warnings
 
-```mermaid
-sequenceDiagram
-    actor User
-    participant UI as React 19 UI (Tauri WebView2)
-    participant Cmd as Tauri IPC (commands.rs)
-    participant Gov as Governor & Ledger
-    participant Sys as sys (Win32 / ntdll / powrprof)
+# Run Rust unit & Windows interface tests
+cargo +stable-x86_64-pc-windows-msvc test
 
-    Note over User,Sys: Flow A — Reversible Action & One-Click Undo
-    User->>UI: Set Process Priority / ProBalance Restraint Fires
-    UI->>Cmd: invoke("apply_process_action", req)
-    Cmd->>Sys: capture_process_state(pid)
-    Sys-->>Cmd: SavedProcessState (prior Priority, EcoQoS, IO, MemPrio)
-    Cmd->>Sys: set_priority / set_eco_qos (RAII Handle + Shield Check)
-    Sys-->>Cmd: Ok("SetPriorityClass(BELOW_NORMAL_PRIORITY_CLASS)")
-    Cmd->>Gov: record(LedgerEntry + UndoPayload)
-    Gov-->>UI: emit("arbiter://ledger", entry)
-    User->>UI: Click "Undo" on LedgerEntry #42
-    UI->>Cmd: invoke("undo_ledger_entry", { entryId: 42 })
-    Cmd->>Gov: take_undo_payload(42)
-    Cmd->>Sys: Restore SavedProcessState (Priority, EcoQoS, IO, MemPrio)
-    Sys-->>Cmd: Ok("Restored prior process state")
-    Cmd->>Gov: record(Undo LedgerEntry)
-    Gov-->>UI: LedgerEntry confirmation
-
-    Note over User,Sys: Flow B — Explicit UAC Administrator Relaunch
-    User->>UI: Click "Restart Elevated (UAC)"
-    UI->>Cmd: invoke("request_elevation")
-    Cmd->>Sys: relaunch_elevated() via ShellExecuteW("runas", current_exe)
-    Sys-->>User: Windows UAC Consent Prompt
-    Cmd->>Cmd: Cleanly exit un-elevated process on spawn success
-    Sys->>Sys: New Elevated Instance runs init_privileges() (SeDebug, SeProfileSingleProcess...)
+# Build optimized release binary (outputs target/release/quasar.exe)
+cargo +stable-x86_64-pc-windows-msvc build --release
 ```
-
----
-
-## 6. Native Windows 11 Windowing & WebGL2 Lifecycle
-
-1. **DWM Mica Integration (`src-tauri/src/lib.rs`)**:
-   - Configures the root `HWND` with frameless transparent composition, applying `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW` (`2`) and synchronizing `DWMWA_USE_IMMERSIVE_DARK_MODE` (`20`) whenever the OS theme or user `themePreference` changes.
-2. **3D Silicon Topology Lab (`src/components/SiliconCanvas.tsx`)**:
-   - Builds a hardware-proportional 3D die layout directly from `HardwareTopology`: logical cores are clustered by `cacheDomainId` (CCDs) and styled by `coreKind` (`P-Core` vs. `E-Core` vs. `SMT sibling`).
-   - Uses `ResizeObserver` on the host container, pauses the `requestAnimationFrame` loop whenever `document.hidden` is true (e.g., minimized to the System Tray) or `prefers-reduced-motion: reduce` is active, and explicitly calls `.dispose()` on every Three.js `BufferGeometry`, `Material`, and `WebGLRenderer` on unmount to guarantee zero GPU memory leaks.
-
----
-
-## 7. Future Architectural Evolution (v2 Split-Service Option)
-
-Following Ponytail discipline, Quasar `v1.0` ships as a unified single-binary Tauri desktop application (`asInvoker` by default, one-click UAC elevation when cross-session/Standby-List privileges are desired). For enterprise multi-user deployments requiring permanent background governance without an elevated GUI process:
-- `src-tauri/src/sys/` and `src-tauri/src/governor/` are already cleanly decoupled from Tauri windowing types and can be hosted inside a `LocalSystem` Windows Service (`arbiter-svc.exe`), exposing the exact `docs/IPC_CONTRACT.md` JSON protocol over an ACL-restricted Named Pipe (`\\.\pipe\ArbiterGovernor`) to an unprivileged `asInvoker` UI client.

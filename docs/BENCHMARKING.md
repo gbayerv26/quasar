@@ -1,22 +1,22 @@
-# Quasar — Scientific Benchmarking & Verification Protocol
+# Arbiter — Scientific Benchmarking & Verification Protocol
 
-> Reproducible Windows 11 methodology for measuring interactive responsiveness under heavy CPU/I/O contention, package power & thermal efficiency, SmartTrim 2.0 hard page-fault avoidance, and Quasar's own runtime overhead.
+> Reproducible Windows 11 methodology for measuring interactive responsiveness under heavy CPU/I/O contention, package power & thermal efficiency, SmartTrim 2.0 hard page-fault avoidance, and Arbiter's own runtime overhead.
 
 ---
 
 ## 1. Experimental Hygiene & Baseline Controls
 
-Scheduler and power benchmarks on modern x86 silicon are noisy unless environmental variables are strictly controlled. Before running any comparison (**Baseline Stock Windows 11** vs. **Quasar Governed**):
+Scheduler and power benchmarks on modern x86 silicon are noisy unless environmental variables are strictly controlled. Before running any comparison (**Baseline Stock Windows 11** vs. **Arbiter Governed**):
 
 1. **Power & Thermal Equilibration**:
    - Connect AC power (unless specifically testing DC battery runtime) and let the machine idle for **5 minutes** until CPU package temperature stabilizes within `±1.5 °C`.
 2. **Pause Background Churn**:
    - Pause Windows Update, Steam/game launchers, and scheduled Defender full scans so runs compare identical workloads.
 3. **Sample Size & Reporting**:
-   - Run every test scenario **`N = 5` times** (alternating *Baseline* and *Quasar* runs—`A/B/A/B`—to cancel ambient thermal drift).
+   - Run every test scenario **`N = 5` times** (alternating *Baseline* and *Arbiter* runs—`A/B/A/B`—to cancel ambient thermal drift).
    - Report **Median**, **P95**, and **P99** latencies rather than arithmetic averages alone; interactive stutter lives in the P99 tail.
 4. **Telemetry Tick Consistency**:
-   - Keep Quasar at its default `sampleIntervalMs = 1000` with the 3D Silicon Topology Lab closed (Overview or minimized to tray) during baseline/governed overhead measurements, then measure 3D WebGL2 cost separately if profiling UI rendering.
+   - Keep Arbiter at its default `sampleIntervalMs = 1000` with the 3D Silicon Topology Lab closed (Overview or minimized to tray) during baseline/governed overhead measurements, then measure 3D WebGL2 cost separately if profiling UI rendering.
 
 ---
 
@@ -43,7 +43,7 @@ Scheduler and power benchmarks on modern x86 silicon are noisy unless environmen
 
 ### Metrics to Record
 
-| Metric | Measurement Source | Expected Empirical Direction with Quasar |
+| Metric | Measurement Source | Expected Empirical Direction with Arbiter |
 | :--- | :--- | :--- |
 | **Foreground Thread Ready Delay (Median / P99 $\mu\text{s}$)** | WPA `CPU Usage (Precise)` -> `Ready (us)` max/P99 | Sharp reduction in P99 scheduler queue wait spikes (typically `5–20x` lower tail wait vs. unrestrained `Normal` priority background build) |
 | **UI Frame Time P99 (`ms`)** | Browser DevTools Performance / PresentMon on foreground window | Remains near native refresh budget (`~16.7 ms` @ 60 Hz / `~8.3 ms` @ 120 Hz) instead of spiking `>50–120 ms` |
@@ -53,7 +53,7 @@ Scheduler and power benchmarks on modern x86 silicon are noisy unless environmen
 
 ## 3. Protocol B — Silicon Power Draw, `PERFEPP` & Thermals
 
-**Hypothesis**: Quasar's **Adaptive Silicon Energy Governor** achieves peak multi-core throughput comparable to static *Best Performance* during active compute while cutting idle/reading CPU package wattage and temperatures to *Best Power Efficiency* levels.
+**Hypothesis**: Arbiter's **Adaptive Silicon Energy Governor** achieves peak multi-core throughput comparable to static *Best Performance* during active compute while cutting idle/reading CPU package wattage and temperatures to *Best Power Efficiency* levels.
 
 ### Verification Tools
 - **OS Readback (`powercfg.exe`)**: Verify live hardware Energy Performance Preference (`PERFEPP`) transitions directly from Windows:
@@ -68,7 +68,7 @@ Scheduler and power benchmarks on modern x86 silicon are noisy unless environmen
   - `CPU (Tctl/Tdie) [°C]` or `CPU Package [°C]`
 
 ### 30-Minute Mixed Workstation Profile
-Compare **(1) Static Best Performance (`EPP = 0`)**, **(2) Stock Windows Balanced**, and **(3) Quasar `Adaptive Auto` (`idleSaverSeconds = 180`)**:
+Compare **(1) Static Best Performance (`EPP = 0`)**, **(2) Stock Windows Balanced**, and **(3) Arbiter `Adaptive Auto` (`idleSaverSeconds = 180`)**:
 1. **Minutes `0–10` (Light Interactive)**: Reading documentation and editing text at ~30 WPM.
 2. **Minutes `10–15` (Heavy Compute Burst)**: Full multi-core `cargo build --release` or video transcode.
 3. **Minutes `15–30` (Away / Idle)**: Hands off keyboard and mouse (`idleSeconds > 180`).
@@ -97,19 +97,19 @@ Get-Counter -Counter @(
 ### Comparative Procedure
 1. Open a realistic workstation memory footprint (`82%–88%` physical RAM used): an active IDE + local dev server in the foreground, plus 2–3 large idle background applications (`>400 MB` working set each, untouched for `5+` minutes).
 2. **Run 1 — Naive Blind Trim Baseline**: Trigger an indiscriminate working-set empty across user processes (or emergency full Standby flush), wait `10s`, then cycle focus across your active IDE and tabs while recording `\Memory\Page Reads/sec`.
-3. **Run 2 — Quasar SmartTrim 2.0**: Restore identical workload footprint, run Quasar's **Trim Cold Background Processes (`smartTrimCold`)** + **Purge Low-Priority Standby (`purgeLowPriorityStandby`)**, wait `10s`, and repeat the exact foreground window/tab switch sequence.
+3. **Run 2 — Arbiter SmartTrim 2.0**: Restore identical workload footprint, run Arbiter's **Trim Cold Background Processes (`smartTrimCold`)** + **Purge Low-Priority Standby (`purgeLowPriorityStandby`)**, wait `10s`, and repeat the exact foreground window/tab switch sequence.
 
 ### Pass Criteria
 - Foremost **Active / Foreground App `Page Reads/sec` Delta**: SmartTrim 2.0 leaves foreground and actively faulting (`> 5 faults/sec`) processes untouched, yielding near-zero additional `Page Reads/sec` during active IDE/tab interaction while cold background bloat drops into reclaimable Standby/Free memory.
 
 ---
 
-## 5. Protocol D — Quasar Self-Overhead & Handle Leak Soak Test
+## 5. Protocol D — Arbiter Self-Overhead & Handle Leak Soak Test
 
 A resource governor must never consume meaningful resources itself or leak kernel handles over multi-day uptime.
 
 ```powershell
-# Sample quasar.exe CPU %, Private Working Set, and Handle Count every 5s for 30 minutes
+# Sample arbiter.exe CPU %, Private Working Set, and Handle Count every 5s for 30 minutes
 Get-Counter -Counter @(
     "\Process(arbiter)\% Processor Time",
     "\Process(arbiter)\Working Set - Private",

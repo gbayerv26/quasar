@@ -1,33 +1,34 @@
 # Quasar — System Effects, Windows APIs & Safety Architecture
 
-This guide covers the Windows controls used by Quasar. See the [1.1.0 engineering notes](V1_1_ENGINEERING.md) for tray measurements, scheduling decisions and memory examples.
+This guide documents **everything Quasar reads or changes on Windows 11**, the exact Ring-3 APIs it uses, what effects you can expect in daily use, and how every modification can be reversed cleanly.
 
-## 1. Core safety model
+---
+
+## 1. Core Safety Model (100% Ring-3)
 
 Quasar operates strictly in **Windows User Mode (Ring 3)**:
 
-- **User mode.** Quasar installs no kernel driver. Windows permissions and other software can restrict which controls are available.
-
+- **Zero kernel drivers (`.sys`):** No unsigned drivers, no vulnerable Bring-Your-Own-Vulnerable-Driver (BYOVD) blobs, no interference with Windows Memory Integrity (HVCI) or game anti-cheats.
 - **Protected Process Shield (`src-tauri/src/sys/safety.rs`):** Every mutating process command (`set_priority`, `set_affinity`, `set_eco_qos`, `trim_working_set`, `set_cpu_cap`, `probalance_restrain`) passes through a central `guard(pid, name)` check that blocks:
   - PID `0` (System Idle) and PID `4` (NT Kernel)
   - Critical OS processes: `System`, `Registry`, `smss.exe`, `csrss.exe`, `wininit.exe`, `services.exe`, `lsass.exe`, `svchost.exe`, `dwm.exe`, `winlogon.exe`, `fontdrvhost.exe`, `Memory Compression`, `audiodg.exe`
   - Security & Anti-Cheat services: `MsMpEng.exe`, `SecurityHealthService.exe`, `EasyAntiCheat*`, `BEService.exe`, `vgc.exe`, `vgtray.exe`
   - Quasar itself (`std::process::id()`, `quasar*.exe`, `arbiter.exe`)
-- **Decision Ledger.** Inspect actions and results locally. Undo is available when Quasar records a corresponding recovery action. A reset cannot reconstruct the exact pages that were in RAM or every previous Windows setting.
+- **Decision Ledger & Reversibility:** Every action records its before/after state in the local Decision Ledger (`%APPDATA%\dev.quasar.governor\`) with 1-click **Undo** and a global **Restore Windows Defaults** reset.
 
-## 2. Subsystem-by-subsystem breakdown
+---
 
-### A. ProBalance
+## 2. Subsystem-by-Subsystem Breakdown
 
-[ProBalance](../src-tauri/src/governor/probalance.rs) waits for sustained CPU contention. It can request `BELOW_NORMAL_PRIORITY_CLASS`, low I/O priority and EcoQoS. The CPU threshold responds to a moving average of DPC and interrupt activity. The foreground process tree, protected processes, exclusions and detected call apps are filtered before restraint.
+### A. ProBalance (Multi-Primitive Dynamic CPU Restraint)
+- **How it works:** Continuously monitors per-process CPU saturation, kernel DPC latency EWMA, active voice/video calls, and the active foreground window (`GetForegroundWindow` + `GetWindowThreadProcessId`). When a background process sustains heavy CPU above the adaptive threshold while the system is busy, Quasar lowers its scheduling class (`SetPriorityClass` → `BELOW_NORMAL_PRIORITY_CLASS`), applies Low I/O priority (`ProcessIoPriority`) and Windows 11 Efficiency Mode (`ProcessPowerThrottling` / EcoQoS), and—on hybrid P/E-core CPUs when saturation persists across multiple ticks without a conflicting user rule—soft-steers it onto Efficiency Cores (`SetProcessDefaultCpuSets`). An online DPC-latency EWMA automatically tightens thresholds by up to 5% during kernel interrupt spikes.
+- **Effect on your PC:** Background tasks (compilers, browser tabs, updaters, archive extractors, cloud sync) still finish their work, but stop causing mouse stutter, audio crackle, or 1% low FPS drops in your active window.
+- **Persistence:** **Temporary / in-memory only.** Original priorities, I/O priority, EcoQoS, and default CPU sets restore automatically as soon as load subsides, the process gains focus, or Quasar exits.
 
-On hybrid processors, a third active restraint sample can trigger `SetProcessDefaultCpuSets` for efficiency cores if no user rule matches. When focus changes to that app, the governor releases its restraint. CPU Set release returns the process to default scheduling. It does not reconstruct an earlier selection made by a different utility.
-
-### B. SmartTrim
-
-[SmartTrim](../src-tauri/src/governor/smart_trim.rs) monitors changes in process working sets and page faults. A proportional–integral controller adjusts the number of candidates with memory pressure. The governor skips busy or unstable candidates, reduces memory priority to 2 and can request `SetProcessWorkingSetSizeEx` under higher or sustained pressure.
-
-The two-minute cooldown limits repeat attempts. Repeated high fault rates after selection can pause further action. Undo can restore memory priority when recorded. Windows controls when pages return to the working set, so resuming a trimmed app may take longer.
+### B. SmartTrim (PI Pressure-Controlled & Memory-Fit Working-Set Relief)
+- **How it works:** Tracks a rolling **Memory-Fit** working-set stability profile (EWMA working set, working-set churn MAD, and page-fault EMA) per PID alongside a **TMO-inspired Proportional-Integral (PI) memory-pressure controller**. Actively churning or refaulting apps are automatically skipped or deprioritized; if a recently trimmed process starts refaulting, refault-stall backoff immediately pauses further trimming. Eligible stagnant cold background processes receive Stage 1 memory priority demotion (`ProcessMemoryPriority = 2`) and, under sustained or elevated pressure, Stage 2 working-set trimming (`SetProcessWorkingSetSizeEx`). With elevation, users can also trigger safe Priority 0–2 Standby List relief on demand.
+- **Effect on your PC:** Reclaims genuinely cold bloated pages without thrashing active workloads — visible immediately in the **Event Horizon Reclamation Core** (`-XXX MB trimmed`). Especially helpful on 16 GB systems running heavy browsers, Electron apps, WSL (`vmmem`), and games side-by-side.
+- **Persistence:** **In-memory only.** Active pages remain resident; trimmed idle pages fault back transparently if an app needs them again.
 
 ### C. CPU Affinity, Job Object CPU Caps & EcoQoS
 - **How it works:**

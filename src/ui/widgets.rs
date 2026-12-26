@@ -8,7 +8,10 @@ use egui::{
 };
 
 use super::icons::{icon, paint_icon, Icon};
-use super::theme::{with_alpha, QuasarTheme, SurfaceMaterial, Tone};
+use super::theme::{
+    with_alpha, QuasarTheme, SurfaceMaterial, Tone, H_BTN, H_BTN_SM, H_STAGE_INNER, R_BUTTON,
+    R_CARD, R_CONTROL, R_INNER, R_PILL, R_TAG, R_WELL,
+};
 
 /// Paint the bespoke Quasar Singularity emblem (tilted cyan/gold accretion ring + polar jets + black horizon).
 pub fn paint_quasar_logo(painter: &egui::Painter, rect: Rect) {
@@ -85,7 +88,7 @@ pub fn quasar_logo(ui: &mut Ui, size: f32) -> Response {
     resp
 }
 
-/// Sculpted 16px Glass Card container (supports Obsidian Liquid Glass, iOS 26 Refractive Glass, Mica, Solid).
+/// Sculpted Glass Card container (shared `R_CARD` arc across all materials).
 pub fn glass_card<R>(
     ui: &mut Ui,
     theme: &QuasarTheme,
@@ -93,20 +96,20 @@ pub fn glass_card<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let is_ios = theme.material == SurfaceMaterial::IosGlass;
-    let rounding = if is_ios { 18u8 } else { 16u8 };
+    let rounding = R_CARD;
     let shadow = if theme.is_dark {
         Shadow {
-            offset: [0, if is_ios { 12 } else { 10 }],
-            blur: if is_ios { 28 } else { 24 },
+            offset: [0, 10],
+            blur: if is_ios { 26 } else { 22 },
             spread: 0,
-            color: Color32::from_rgba_unmultiplied(0, 0, 0, if is_ios { 132 } else { 118 }),
+            color: Color32::from_rgba_unmultiplied(0, 0, 0, if is_ios { 112 } else { 118 }),
         }
     } else {
         Shadow {
             offset: [0, 8],
-            blur: if is_ios { 24 } else { 20 },
+            blur: if is_ios { 22 } else { 18 },
             spread: 0,
-            color: Color32::from_rgba_unmultiplied(15, 23, 42, 34),
+            color: Color32::from_rgba_unmultiplied(15, 23, 42, if is_ios { 26 } else { 32 }),
         }
     };
     let resp = Frame::NONE
@@ -121,7 +124,7 @@ pub fn glass_card<R>(
     resp
 }
 
-/// Nesting-safe flat inner well (12px radius).
+/// Nesting-safe flat inner well (`R_WELL` radius).
 pub fn glass_well<R>(
     ui: &mut Ui,
     theme: &QuasarTheme,
@@ -131,7 +134,7 @@ pub fn glass_well<R>(
     Frame::NONE
         .fill(theme.surface_2)
         .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(R_WELL))
         .inner_margin(Margin::same(padding))
         .show(ui, add_contents)
 }
@@ -144,30 +147,30 @@ pub fn popover_card<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<R> {
     let is_ios = theme.material == SurfaceMaterial::IosGlass;
-    let rounding = if is_ios { 16u8 } else { 14u8 };
+    let rounding = R_CARD;
     let fill = if theme.is_dark {
-        Color32::from_rgba_unmultiplied(15, 20, 30, 246)
+        Color32::from_rgba_unmultiplied(20, 23, 32, if is_ios { 232 } else { 246 })
     } else {
-        Color32::from_rgba_unmultiplied(252, 253, 255, 250)
+        Color32::from_rgba_unmultiplied(252, 253, 255, if is_ios { 242 } else { 250 })
     };
     let border = if theme.is_dark {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+        Color32::from_rgba_unmultiplied(255, 255, 255, if is_ios { 38 } else { 42 })
     } else {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 36)
+        Color32::from_rgba_unmultiplied(15, 23, 42, if is_ios { 28 } else { 36 })
     };
     let shadow = if theme.is_dark {
         Shadow {
             offset: [0, 14],
             blur: 32,
             spread: 0,
-            color: Color32::from_rgba_unmultiplied(0, 0, 0, 185),
+            color: Color32::from_rgba_unmultiplied(0, 0, 0, if is_ios { 160 } else { 185 }),
         }
     } else {
         Shadow {
             offset: [0, 10],
             blur: 26,
             spread: 0,
-            color: Color32::from_rgba_unmultiplied(15, 23, 42, 56),
+            color: Color32::from_rgba_unmultiplied(15, 23, 42, if is_ios { 42 } else { 56 }),
         }
     };
     let resp = Frame::NONE
@@ -214,90 +217,77 @@ fn hud_card_inner<R>(
     gpu_refracted: bool,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<R> {
-    let is_ios = theme.material == SurfaceMaterial::IosGlass;
-    let fill = if is_ios && gpu_refracted {
-        // Real GPU iOS Glass shader renders frosted/refracted backdrop underneath; keep egui fill ultra-clear!
-        if theme.is_dark {
-            Color32::from_rgba_unmultiplied(12, 16, 28, 34)
+    let is_ios_gpu = theme.material == SurfaceMaterial::IosGlass && gpu_refracted;
+    let (fill, stroke, shadow) = if is_ios_gpu {
+        // GPU iOS Liquid Glass shader renders outer-only shadow, refraction, frost, and Fresnel rim.
+        (Color32::TRANSPARENT, Stroke::NONE, Shadow::NONE)
+    } else {
+        let sh = if theme.is_dark {
+            Shadow {
+                offset: [0, 10],
+                blur: 24,
+                spread: 0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 138),
+            }
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 58)
-        }
-    } else {
-        theme.hud_pill_bg
-    };
-    let shadow = if theme.is_dark {
-        Shadow {
-            offset: [0, 12],
-            blur: if is_ios { 30 } else { 26 },
-            spread: 0,
-            color: Color32::from_rgba_unmultiplied(0, 0, 0, if is_ios { 128 } else { 155 }),
-        }
-    } else {
-        Shadow {
-            offset: [0, 8],
-            blur: 22,
-            spread: 0,
-            color: Color32::from_rgba_unmultiplied(15, 23, 42, 42),
-        }
+            Shadow {
+                offset: [0, 8],
+                blur: 20,
+                spread: 0,
+                color: Color32::from_rgba_unmultiplied(15, 23, 42, 36),
+            }
+        };
+        (theme.hud_pill_bg, Stroke::new(1.0, theme.hud_pill_border), sh)
     };
     let resp = Frame::NONE
         .fill(fill)
-        .stroke(Stroke::new(
-            1.0,
-            if is_ios && gpu_refracted {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 58)
-            } else {
-                theme.hud_pill_border
-            },
-        ))
+        .stroke(stroke)
         .shadow(shadow)
         .corner_radius(CornerRadius::same(rounding))
         .inner_margin(padding)
         .show(ui, add_contents);
 
-    paint_glass_specular_bevel(ui.painter(), resp.response.rect, rounding, theme);
+    if !is_ios_gpu {
+        paint_glass_specular_bevel(ui.painter(), resp.response.rect, rounding, theme);
+    }
     resp
 }
 
-/// Paints top specular rim highlight (and prismatic dual-bevel Fresnel sheen in `IosGlass` mode).
+/// Paints a rounded-corner-wrapping achromatic specular rim (never a flat dash or neon bar).
 fn paint_glass_specular_bevel(
     painter: &egui::Painter,
     r: Rect,
     rounding: u8,
     theme: &QuasarTheme,
 ) {
-    if theme.rim_top == Color32::TRANSPARENT {
+    if theme.rim_top == Color32::TRANSPARENT || r.width() < 12.0 || r.height() < 12.0 {
         return;
     }
-    let inset = (rounding as f32).min(r.width() * 0.28).max(8.0);
-    // Top specular glass highlight
-    painter.line_segment(
-        [Pos2::new(r.left() + inset, r.top() + 1.0), Pos2::new(r.right() - inset, r.top() + 1.0)],
-        Stroke::new(1.0, theme.rim_top),
-    );
+    let b = r.shrink(0.5);
+    let rad = (rounding as f32).min(b.width() * 0.5).min(b.height() * 0.5).max(1.0);
+    let arc_pts = |center: Pos2, a0: f32, a1: f32, out: &mut Vec<Pos2>| {
+        for i in 0..=6 {
+            let a = a0 + (a1 - a0) * (i as f32 / 6.0);
+            out.push(Pos2::new(center.x + a.cos() * rad, center.y + a.sin() * rad));
+        }
+    };
+
+    let mut top = Vec::with_capacity(14);
+    arc_pts(Pos2::new(b.left() + rad, b.top() + rad), PI, 1.5 * PI, &mut top);
+    arc_pts(Pos2::new(b.right() - rad, b.top() + rad), 1.5 * PI, TAU, &mut top);
+    painter.add(Shape::line(top, Stroke::new(1.0, theme.rim_top)));
+
     if theme.material == SurfaceMaterial::IosGlass {
-        // Inner refracted crystal bevel ring + subtle prismatic accent caustic along bottom edge
-        let inner_col = if theme.is_dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 110)
-        };
-        painter.rect_stroke(
-            r.shrink(1.5),
-            CornerRadius::same(rounding.saturating_sub(1)),
-            Stroke::new(1.0, inner_col),
-            StrokeKind::Inside,
+        let bounce = Color32::from_rgba_unmultiplied(
+            255,
+            255,
+            255,
+            if theme.is_dark { 46 } else { 118 },
         );
-        // Subtle prismatic bottom-right Fresnel bounce (iOS 26 liquid meniscus edge)
-        let [ar, ag, ab] = theme.accent_rgb;
-        let caustic = Color32::from_rgba_unmultiplied(ar, ag, ab, if theme.is_dark { 66 } else { 44 });
-        painter.line_segment(
-            [
-                Pos2::new(r.left() + inset, r.bottom() - 1.0),
-                Pos2::new(r.right() - inset, r.bottom() - 1.0),
-            ],
-            Stroke::new(1.0, caustic),
-        );
+        let mut bot = Vec::with_capacity(14);
+        arc_pts(Pos2::new(b.right() - rad, b.bottom() - rad), 0.0, 0.5 * PI, &mut bot);
+        arc_pts(Pos2::new(b.left() + rad, b.bottom() - rad), 0.5 * PI, PI, &mut bot);
+        painter.add(Shape::line(bot, Stroke::new(1.0, bounce)));
     }
 }
 
@@ -326,10 +316,10 @@ pub fn btn_glass_pill(
         Tone::Neutral => theme.border,
         _ => Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 86),
     };
-    let font_id = egui::FontId::proportional(11.0);
+    let font_id = egui::FontId::proportional(11.2);
     let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, fg);
     let icon_w = if icon_opt.is_some() { 15.0 } else { 0.0 };
-    let desired = Vec2::new((galley.size().x + icon_w + 16.0).max(46.0), 23.0);
+    let desired = Vec2::new((galley.size().x + icon_w + 18.0).max(50.0), H_BTN_SM);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if resp.hovered() {
@@ -344,12 +334,12 @@ pub fn btn_glass_pill(
         };
         ui.painter().rect(
             rect,
-            CornerRadius::same(8),
+            CornerRadius::same(R_PILL),
             fill,
             Stroke::new(1.0, border),
             StrokeKind::Inside,
         );
-        let mut x = rect.left() + 8.0;
+        let mut x = rect.left() + 9.0;
         if let Some(ic) = icon_opt {
             let ic_rect = Rect::from_center_size(Pos2::new(x + 5.5, rect.center().y), Vec2::splat(11.5));
             paint_icon(ui.painter(), ic_rect, ic, fg);
@@ -483,7 +473,7 @@ pub fn badge(ui: &mut Ui, theme: &QuasarTheme, text: &str, tone: Tone, dot: bool
     Frame::NONE
         .fill(bg)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(20))
+        .corner_radius(CornerRadius::same(R_PILL))
         .inner_margin(Margin::symmetric(9, 3))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -501,7 +491,7 @@ pub fn kbd_tag(ui: &mut Ui, theme: &QuasarTheme, text: &str) {
     Frame::NONE
         .fill(theme.surface_2)
         .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(R_TAG))
         .inner_margin(Margin::symmetric(6, 2))
         .show(ui, |ui| {
             ui.label(
@@ -533,8 +523,8 @@ pub fn chip(ui: &mut Ui, theme: &QuasarTheme, label: &str, active: bool) -> Resp
         egui::Button::new(RichText::new(label).size(11.5).strong().color(fg))
             .fill(bg)
             .stroke(Stroke::new(1.0, border))
-            .corner_radius(CornerRadius::same(20))
-            .min_size(Vec2::new(0.0, 26.0)),
+            .corner_radius(CornerRadius::same(R_PILL))
+            .min_size(Vec2::new(0.0, H_BTN_SM)),
     )
 }
 
@@ -543,8 +533,8 @@ pub fn btn(ui: &mut Ui, theme: &QuasarTheme, label: &str) -> Response {
         egui::Button::new(RichText::new(label).size(12.5).color(theme.fg))
             .fill(theme.surface_2)
             .stroke(Stroke::new(1.0, theme.border))
-            .corner_radius(CornerRadius::same(9))
-            .min_size(Vec2::new(0.0, 30.0)),
+            .corner_radius(CornerRadius::same(R_BUTTON))
+            .min_size(Vec2::new(0.0, H_BTN)),
     )
 }
 
@@ -553,8 +543,8 @@ pub fn btn_sm(ui: &mut Ui, theme: &QuasarTheme, label: &str) -> Response {
         egui::Button::new(RichText::new(label).size(11.5).color(theme.fg))
             .fill(theme.surface_2)
             .stroke(Stroke::new(1.0, theme.border))
-            .corner_radius(CornerRadius::same(8))
-            .min_size(Vec2::new(0.0, 26.0)),
+            .corner_radius(CornerRadius::same(R_BUTTON))
+            .min_size(Vec2::new(0.0, H_BTN_SM)),
     )
 }
 
@@ -563,8 +553,8 @@ pub fn btn_primary(ui: &mut Ui, theme: &QuasarTheme, label: &str) -> Response {
         egui::Button::new(RichText::new(label).size(12.5).strong().color(theme.accent_fg))
             .fill(theme.accent)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(9))
-            .min_size(Vec2::new(0.0, 30.0)),
+            .corner_radius(CornerRadius::same(R_BUTTON))
+            .min_size(Vec2::new(0.0, H_BTN)),
     )
 }
 
@@ -573,8 +563,8 @@ pub fn btn_primary_sm(ui: &mut Ui, theme: &QuasarTheme, label: &str) -> Response
         egui::Button::new(RichText::new(label).size(11.5).strong().color(theme.accent_fg))
             .fill(theme.accent)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(8))
-            .min_size(Vec2::new(0.0, 26.0)),
+            .corner_radius(CornerRadius::same(R_BUTTON))
+            .min_size(Vec2::new(0.0, H_BTN_SM)),
     )
 }
 
@@ -583,8 +573,8 @@ pub fn btn_danger(ui: &mut Ui, theme: &QuasarTheme, label: &str) -> Response {
         egui::Button::new(RichText::new(label).size(12.0).strong().color(theme.danger))
             .fill(theme.danger_soft)
             .stroke(Stroke::new(1.0, theme.danger_soft))
-            .corner_radius(CornerRadius::same(9))
-            .min_size(Vec2::new(0.0, 28.0)),
+            .corner_radius(CornerRadius::same(R_BUTTON))
+            .min_size(Vec2::new(0.0, H_BTN)),
     )
 }
 
@@ -593,8 +583,8 @@ pub fn btn_ghost(ui: &mut Ui, theme: &QuasarTheme, label: &str) -> Response {
         egui::Button::new(RichText::new(label).size(12.0).color(theme.fg_muted))
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(8))
-            .min_size(Vec2::new(0.0, 26.0)),
+            .corner_radius(CornerRadius::same(R_BUTTON))
+            .min_size(Vec2::new(0.0, H_BTN_SM)),
     )
 }
 
@@ -645,7 +635,7 @@ pub fn segmented<T: Copy + PartialEq>(
     Frame::NONE
         .fill(theme.surface_2)
         .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(R_CONTROL))
         .inner_margin(Margin::same(3))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -663,8 +653,8 @@ pub fn segmented<T: Copy + PartialEq>(
                         egui::Button::new(RichText::new(lbl).size(11.5).strong().color(fg))
                             .fill(fill)
                             .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(7))
-                            .min_size(Vec2::new(0.0, 24.0)),
+                            .corner_radius(CornerRadius::same(R_INNER))
+                            .min_size(Vec2::new(0.0, H_STAGE_INNER)),
                     );
                     if r.clicked() && !active {
                         picked = Some(val);
@@ -860,7 +850,7 @@ pub fn notice(
     Frame::NONE
         .fill(fill)
         .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(R_WELL))
         .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1110,8 +1100,8 @@ pub fn legend_popover_button(
                 with_alpha(theme.accent_rgb, 0.42)
             },
         ))
-        .corner_radius(CornerRadius::same(20))
-        .min_size(Vec2::new(0.0, 26.0)),
+        .corner_radius(CornerRadius::same(R_PILL))
+        .min_size(Vec2::new(0.0, H_BTN_SM)),
     );
     if resp.clicked() {
         *open = !*open;

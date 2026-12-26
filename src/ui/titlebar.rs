@@ -7,8 +7,14 @@ use egui::{
 
 use crate::app::{QuasarApp, UpdateStatus, ViewId};
 use crate::ui::icons::{paint_icon, Icon};
-use crate::ui::theme::{load_tone, parse_hex_rgb, QuasarTheme, SurfaceMaterial, Tone, ACCENT_PRESETS};
-use crate::ui::widgets::{btn_danger, btn_ghost, btn_glass_pill, btn_primary_sm, eyebrow, popover_card, quasar_logo};
+use crate::ui::theme::{
+    load_tone, parse_hex_rgb, QuasarTheme, SurfaceMaterial, Tone, ACCENT_PRESETS, H_BTN_SM,
+    R_PILL, R_TAG, R_WELL,
+};
+use crate::ui::widgets::{
+    btn, btn_danger, btn_ghost, btn_glass_pill, btn_primary, eyebrow, popover_card, quasar_logo,
+    segmented,
+};
 
 pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
     let ctx = ui.ctx().clone();
@@ -77,9 +83,10 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
         let vit_frame = Frame::NONE
             .fill(theme.surface_2)
             .stroke(Stroke::new(1.0, theme.border))
-            .corner_radius(CornerRadius::same(20))
-            .inner_margin(Margin::symmetric(10, 4))
+            .corner_radius(CornerRadius::same(R_PILL))
+            .inner_margin(Margin::symmetric(10, 3))
             .show(ui, |ui| {
+                ui.set_min_height(H_BTN_SM - 6.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (dr, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
@@ -217,13 +224,13 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
 
         ui.add_space(4.0);
 
-        // Standard | Pro Mode Switch
+        // Standard | Pro Mode Switch (exact 26px outer height, full capsule arc)
         let pro = app.config.pro_mode;
         Frame::NONE
             .fill(theme.surface_2)
             .stroke(Stroke::new(1.0, theme.border))
-            .corner_radius(CornerRadius::same(20))
-            .inner_margin(Margin::same(3))
+            .corner_radius(CornerRadius::same(R_PILL))
+            .inner_margin(Margin::same(2))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -236,8 +243,8 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                         )
                         .fill(if pro { theme.accent } else { Color32::TRANSPARENT })
                         .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(16))
-                        .min_size(Vec2::new(48.0, 22.0)),
+                        .corner_radius(CornerRadius::same(R_PILL))
+                        .min_size(Vec2::new(48.0, H_BTN_SM - 4.0)),
                     );
                     if pro_btn.clicked() && !pro {
                         app.set_pro_mode(true);
@@ -251,8 +258,8 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                         )
                         .fill(if !pro { theme.accent } else { Color32::TRANSPARENT })
                         .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(16))
-                        .min_size(Vec2::new(66.0, 22.0)),
+                        .corner_radius(CornerRadius::same(R_PILL))
+                        .min_size(Vec2::new(66.0, H_BTN_SM - 4.0)),
                     );
                     if std_btn.clicked() && pro {
                         app.set_pro_mode(false);
@@ -263,13 +270,13 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
         ui.add_space(4.0);
 
         // Appearance Palette Popover Trigger (accent dot + half-moon vector contrast icon)
-        let (pal_rect, pal_btn) = ui.allocate_exact_size(Vec2::new(46.0, 26.0), Sense::click());
+        let (pal_rect, pal_btn) = ui.allocate_exact_size(Vec2::new(46.0, H_BTN_SM), Sense::click());
         if ui.is_rect_visible(pal_rect) {
             let fill = if pal_btn.hovered() { theme.surface_2_hover } else { theme.surface_2 };
             let border = if app.palette_open { theme.accent } else { theme.border };
             ui.painter().rect(
                 pal_rect,
-                CornerRadius::same(20),
+                CornerRadius::same(R_PILL),
                 fill,
                 Stroke::new(1.0, border),
                 egui::StrokeKind::Inside,
@@ -371,7 +378,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                                         1.0,
                                         if active { theme.accent } else { theme.border },
                                     ))
-                                    .corner_radius(CornerRadius::same(10)),
+                                    .corner_radius(CornerRadius::same(R_WELL)),
                                 );
                                 if r.clicked() {
                                     app.set_surface_material(m.as_str());
@@ -384,35 +391,18 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                     ui.add_space(10.0);
                     eyebrow(ui, theme, "Theme Mode");
                     ui.add_space(4.0);
-                    ui.columns(3, |cols| {
-                        let pref = app.config.theme_preference.clone();
-                        for (i, (id, lbl)) in
-                            [("system", "Auto"), ("dark", "Dark"), ("light", "Light")]
-                                .into_iter()
-                                .enumerate()
-                        {
-                            let active = pref == id;
-                            let r = cols[i].add_sized(
-                                Vec2::new(cols[i].available_width(), 28.0),
-                                egui::Button::new(
-                                    RichText::new(lbl)
-                                        .size(11.5)
-                                        .color(if active { theme.accent_text } else { theme.fg_muted }),
-                                )
-                                .fill(if active { theme.accent_soft } else { theme.surface_2 })
-                                .stroke(Stroke::new(
-                                    1.0,
-                                    if active { theme.accent } else { theme.border },
-                                ))
-                                .corner_radius(CornerRadius::same(8)),
-                            );
-                            if r.clicked() {
-                                let mut next = app.config.clone();
-                                next.theme_preference = id.to_string();
-                                app.update_config(next);
-                            }
-                        }
-                    });
+                    let pref = app.config.theme_preference.clone();
+                    if let Some(id) = segmented(
+                        ui,
+                        theme,
+                        pref.as_str(),
+                        &[("system", "Auto"), ("dark", "Dark"), ("light", "Light")],
+                        true,
+                    ) {
+                        let mut next = app.config.clone();
+                        next.theme_preference = id.to_string();
+                        app.update_config(next);
+                    }
 
                     ui.add_space(6.0);
                     if btn_ghost(ui, theme, "Close").clicked() {
@@ -471,7 +461,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if btn_primary_sm(ui, theme, "Minimize to Tray").clicked() {
+                            if btn_primary(ui, theme, "Minimize to Tray").clicked() {
                                 if app.remember_tray {
                                     app.always_minimize_to_tray = true;
                                 }
@@ -482,7 +472,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                                 app.close_prompt_open = false;
                                 app.quit_completely();
                             }
-                            if btn_ghost(ui, theme, "Cancel").clicked() {
+                            if btn(ui, theme, "Cancel").clicked() {
                                 app.close_prompt_open = false;
                             }
                         });
@@ -511,7 +501,7 @@ fn caption_btn(ui: &mut Ui, theme: &QuasarTheme, ic: Icon, is_close: bool) -> eg
         } else {
             theme.fg_muted
         };
-        ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
+        ui.painter().rect_filled(rect, CornerRadius::same(R_TAG), bg);
         let ic_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(12.0));
         paint_icon(ui.painter(), ic_rect, ic, fg);
     }

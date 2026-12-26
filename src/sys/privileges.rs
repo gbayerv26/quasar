@@ -141,7 +141,14 @@ pub fn relaunch_elevated() -> Result<(), String> {
     let exe = wide(&current_exe_path()?);
     // SAFETY: all strings NUL-terminated and alive for the call.
     let r = unsafe {
-        ShellExecuteW(HWND::default(), w!("runas"), PCWSTR(exe.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+        ShellExecuteW(
+            HWND::default(),
+            w!("runas"),
+            PCWSTR(exe.as_ptr()),
+            w!("--replace"),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
     };
     let code = r.0 as isize;
     if code > 32 {

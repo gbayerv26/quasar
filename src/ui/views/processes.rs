@@ -9,7 +9,7 @@ use crate::app::{ProcessLens, ProcessSortKey, QuasarApp, ViewId};
 use crate::sys::types::{ProcessActionRequest, ProcessEntry, ProcessRule};
 use crate::ui::format::{fmt_kb_s, fmt_mb, fmt_pct, now_ms, smart_trim_guard, TrimGuard};
 use crate::ui::icons::{paint_icon, Icon};
-use crate::ui::theme::{load_tone, with_alpha, QuasarTheme, Tone};
+use crate::ui::theme::{load_tone, with_alpha, QuasarTheme, Tone, R_BUTTON, R_TAG};
 use crate::ui::widgets::{
     badge, btn_ghost, btn_primary, btn_primary_sm, btn_sm, chip, empty_state, eyebrow, glass_card,
     glass_well, help_tip, legend_popover_button, meter, notice, page_header, segmented,
@@ -33,6 +33,7 @@ fn guard_tone(g: TrimGuard) -> Tone {
     match g {
         TrimGuard::Cold => Tone::Ok,
         TrimGuard::Warm => Tone::Warn,
+        TrimGuard::Game => Tone::Accent,
         TrimGuard::Protected | TrimGuard::Foreground => Tone::Info,
         TrimGuard::Excluded | TrimGuard::BelowMinWs => Tone::Neutral,
     }
@@ -674,6 +675,9 @@ fn paint_process_cells(
         x += pw + 5.0;
     }
 
+    if p.is_game {
+        x = paint_mini_tag(painter, x, cy, name_right, "GAME", theme.accent_text, theme.accent_soft);
+    }
     if p.restrained_by_probalance {
         x = paint_mini_tag(painter, x, cy, name_right, "PB", theme.danger, theme.danger_soft);
     }
@@ -851,7 +855,7 @@ fn inline_action_pill(
         };
         ui.painter().rect(
             rect,
-            CornerRadius::same(6),
+            CornerRadius::same(R_BUTTON),
             fill,
             Stroke::new(1.0, border),
             StrokeKind::Inside,
@@ -915,7 +919,7 @@ fn show_inspector_placeholder(
                         )
                         .fill(theme.surface)
                         .stroke(Stroke::new(1.0, theme.border))
-                        .corner_radius(CornerRadius::same(8)),
+                        .corner_radius(CornerRadius::same(R_BUTTON)),
                     );
                     if btn.clicked() {
                         app.processes_ui.selected_pid = Some(p.pid);
@@ -1140,7 +1144,7 @@ fn show_process_inspector(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme,
                             1.0,
                             if active { theme.accent } else { theme.border },
                         ))
-                        .corner_radius(CornerRadius::same(8)),
+                        .corner_radius(CornerRadius::same(R_BUTTON)),
                     )
                     .clicked()
                 {
@@ -1217,7 +1221,7 @@ fn show_process_inspector(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme,
                             1.0,
                             if active { theme.accent } else { theme.border },
                         ))
-                        .corner_radius(CornerRadius::same(8)),
+                        .corner_radius(CornerRadius::same(R_BUTTON)),
                     )
                     .clicked()
                 {
@@ -1268,7 +1272,7 @@ fn show_process_inspector(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme,
                             1.0,
                             if active { theme.accent } else { theme.border },
                         ))
-                        .corner_radius(CornerRadius::same(8)),
+                        .corner_radius(CornerRadius::same(R_BUTTON)),
                     )
                     .clicked()
                 {
@@ -1331,7 +1335,7 @@ fn show_process_inspector(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme,
                                 1.0,
                                 if active { theme.accent } else { theme.border },
                             ))
-                            .corner_radius(CornerRadius::same(8)),
+                            .corner_radius(CornerRadius::same(R_BUTTON)),
                         )
                         .clicked()
                     {
@@ -1410,7 +1414,7 @@ fn show_process_inspector(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme,
                                 1.0,
                                 if picked { theme.accent } else { theme.border },
                             ))
-                            .corner_radius(CornerRadius::same(6))
+                            .corner_radius(CornerRadius::same(R_TAG))
                             .min_size(Vec2::new(22.0, 20.0)),
                         );
                         if r.clicked() {

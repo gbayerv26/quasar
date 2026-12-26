@@ -298,7 +298,7 @@ const MAX_GLASS_LENSES: usize = 16;
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct IosGlassUniforms {
     stage: [f32; 4],                        // x=css_w, y=css_h, z=lens_count, w=is_dark
-    accent: [f32; 4],                       // xyz=accent_srgb, w=stage_corner_px
+    flags: [f32; 4],                        // x=stage_corner_px, y=is_srgb_target, z=0, w=0
     lens_rect: [[f32; 4]; MAX_GLASS_LENSES], // cx, cy, half_w, half_h (CSS px relative to stage min)
     lens_meta: [[f32; 4]; MAX_GLASS_LENSES], // x=radius_px, y=bezel_px, z=0, w=0
 }
@@ -1152,13 +1152,14 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// Apple iOS 26 Liquid Glass Optical Refraction Shader (inspired by `MasterKPG/rust-glass`):
-/// Analytical Rounded-Rect SDF -> Plano-Convex Snell's Law Refraction -> Spectral RGB Chromatic
-/// Dispersion -> Kawase Frosted Backdrop Blur + Vibrancy -> Dual-Lobe Fresnel Specular Rim.
+/// Apple iOS 26 Liquid Glass Optical Refraction Shader:
+/// Outer-only drop shadow -> Spherical meniscus Snell refraction -> subtle lip-only chromatic
+/// dispersion -> 4-pass Kawase frosted diffusion -> sRGB-correct vibrancy & adaptive luminance
+/// veil -> pure achromatic Fresnel crystal rim + inner meniscus lip sheen.
 const IOS_GLASS_WGSL: &str = r#"
 struct IosGlassUniforms {
     stage: vec4<f32>,          // x=css_w, y=css_h, z=lens_count, w=is_dark
-    accent: vec4<f32>,         // xyz=accent_srgb, w=stage_corner_px
+    flags: vec4<f32>,          // x=stage_corner_px, y=is_srgb_target
     lens_rect: array<vec4<f32>, 16>,
     lens_meta: array<vec4<f32>, 16>,
 };
@@ -1184,15 +1185,51 @@ fn sd_round_box_normal(p: vec2<f32>, b: vec2<f32>, r: f32) -> vec2<f32> {
     return g / len;
 }
 
+fn to_perceptual(c: vec3<f32>, is_srgb: f32) -> vec3<f32> {
+    if (is_srgb > 0.5) {
+        return pow(max(c, vec3<f32>(1e-5)), vec3<f32>(1.0 / 2.2));
+    }
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn from_perceptual(c: vec3<f32>, is_srgb: f32) -> vec3<f32> {
+    let clamped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (is_srgb > 0.5) {
+        return pow(max(clamped, vec3<f32>(1e-5)), vec3<f32>(2.2));
+    }
+    return clamped;
+}
+
 @fragment
 fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     let stage_sz = max(u.stage.xy, vec2<f32>(1.0));
     let p_px = uv * stage_sz;
     let is_dark = u.stage.w;
-    let accent = u.accent.xyz;
+    let is_srgb = u.flags.y;
     let count = i32(clamp(u.stage.z, 0.0, 16.0));
 
-    var col = textureSampleLevel(t_scene, s_lin, uv, 0.0).rgb;
+    var col = to_perceptual(textureSampleLevel(t_scene, s_lin, uv, 0.0).rgb, is_srgb);
+
+    // Outer-only ambient drop shadows so zero shadow darkens the crystal glass interior.
+    var sh_max: f32 = 0.0;
+    for (var i: i32 = 0; i < 16; i = i + 1) {
+        if (i >= count) {
+            break;
+        }
+        let lr = u.lens_rect[i];
+        let lm = u.lens_meta[i];
+        let half_sz = lr.zw;
+        let rad = min(lm.x, min(half_sz.x, half_sz.y));
+        let rel = p_px - lr.xy;
+        let d_body = sd_round_box(rel, half_sz, rad);
+        if (d_body > 0.0) {
+            let d_sh = sd_round_box(rel - vec2<f32>(0.0, 6.0), half_sz, rad);
+            let outside_fade = smoothstep(0.0, 1.5, d_body);
+            let sh = exp(-max(d_sh, 0.0) * 0.13) * mix(0.14, 0.34, is_dark) * outside_fade;
+            sh_max = max(sh_max, sh);
+        }
+    }
+    col = col * (1.0 - sh_max);
 
     for (var i: i32 = 0; i < 16; i = i + 1) {
         if (i >= count) {
@@ -1200,58 +1237,80 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
         }
         let lr = u.lens_rect[i];
         let lm = u.lens_meta[i];
-        let center = lr.xy;
         let half_sz = lr.zw;
         let rad = min(lm.x, min(half_sz.x, half_sz.y));
-        let rel = p_px - center;
+        let rel = p_px - lr.xy;
         let d = sd_round_box(rel, half_sz, rad);
 
         if (d < 1.5) {
             let n = sd_round_box_normal(rel, half_sz, rad);
             let bezel = max(lm.y, 10.0);
-            // Plano-convex lens dome profile (0 = flat center, 1 = steep meniscus rim)
-            let edge = clamp(1.0 + d / bezel, 0.0, 1.0);
-            let bend = edge * edge * 14.5 + smoothstep(0.0, 1.0, edge) * 3.5;
-            let refract_uv = (-n * bend) / stage_sz;
+            let t = clamp(-d / bezel, 0.0, 1.0);
+            let h = 1.0 - t;
 
-            // Spectral RGB Chromatic Dispersion along curved Snell normal
-            let uv_r = clamp(uv + refract_uv * 1.26, vec2<f32>(0.002), vec2<f32>(0.998));
-            let uv_g = clamp(uv + refract_uv * 1.00, vec2<f32>(0.002), vec2<f32>(0.998));
-            let uv_b = clamp(uv + refract_uv * 0.76, vec2<f32>(0.002), vec2<f32>(0.998));
+            // Smooth spherical convex meniscus bending + subtle interior optical magnification
+            let dome = h * h * (3.0 - 2.0 * h);
+            let bend = (dome * 7.5 + h * h * h * 11.5) * (bezel / 22.0);
+            let interior_mag = (-rel * 0.022 * (1.0 - h * 0.7)) / stage_sz;
+            let refract_uv = (-n * bend) / stage_sz + interior_mag;
 
-            let sharp_prism = vec3<f32>(
+            // Delicate physical dispersion only along the steep outer crystal lip
+            let h_safe = max(h, 1e-4);
+            let disp = 0.095 * pow(h_safe, 2.8);
+            let uv_r = clamp(uv + refract_uv * (1.0 + disp), vec2<f32>(0.002), vec2<f32>(0.998));
+            let uv_g = clamp(uv + refract_uv, vec2<f32>(0.002), vec2<f32>(0.998));
+            let uv_b = clamp(uv + refract_uv * (1.0 - disp), vec2<f32>(0.002), vec2<f32>(0.998));
+
+            let sharp_prism = to_perceptual(vec3<f32>(
                 textureSampleLevel(t_scene, s_lin, uv_r, 0.0).r,
                 textureSampleLevel(t_scene, s_lin, uv_g, 0.0).g,
                 textureSampleLevel(t_scene, s_lin, uv_b, 0.0).b
-            );
-            let frosted = vec3<f32>(
+            ), is_srgb);
+            let frosted = to_perceptual(vec3<f32>(
                 textureSampleLevel(t_blur, s_lin, uv_r, 0.0).r,
                 textureSampleLevel(t_blur, s_lin, uv_g, 0.0).g,
                 textureSampleLevel(t_blur, s_lin, uv_b, 0.0).b
-            );
+            ), is_srgb);
 
-            // Smooth crossfade: frosted interior -> sharp refractive crystal meniscus at curved rim
-            var glass = mix(frosted, sharp_prism, pow(edge, 1.55) * 0.78);
+            // Silky frosted core -> gentle optically magnified edge without aliased rim shimmer
+            var glass = mix(frosted, sharp_prism, pow(h_safe, 2.2) * 0.48);
 
-            // iOS 26 vibrancy saturation boost
+            // Apple-style saturation / vibrancy lift in perceptual sRGB
             let luma = dot(glass, vec3<f32>(0.2126, 0.7152, 0.0722));
-            glass = clamp(mix(vec3<f32>(luma), glass, 1.26), vec3<f32>(0.0), vec3<f32>(1.0));
+            glass = clamp(mix(vec3<f32>(luma), glass, 1.55), vec3<f32>(0.0), vec3<f32>(1.0));
 
-            // Smoked dark / luminous frost body tint (preserves WCAG text legibility over bright plasma)
-            let tint = mix(vec3<f32>(0.95, 0.97, 1.0), vec3<f32>(0.048, 0.062, 0.105), is_dark);
-            let tint_amt = mix(0.46, 0.44, is_dark) * (1.0 - pow(edge, 2.6) * 0.38);
+            // Adaptive luminance veil: stays luminous over dark space, protects text over bright plasma
+            let rel_y = clamp((rel.y / max(half_sz.y, 1.0)) * 0.5 + 0.5, 0.0, 1.0);
+            let dark_veil = vec3<f32>(0.055, 0.068, 0.095);
+            let light_veil = vec3<f32>(0.96, 0.975, 1.0);
+            let tint = mix(light_veil, dark_veil, is_dark);
+            let dark_amt = mix(0.22, 0.54, smoothstep(0.18, 0.85, luma));
+            let light_amt = mix(0.46, 0.64, smoothstep(0.05, 0.65, 1.0 - luma));
+            let tint_amt = mix(light_amt, dark_amt, is_dark);
             glass = mix(glass, tint, tint_amt);
 
-            // Dual-lobe Fresnel Specular Rim Lighting (top-left key gleam + bottom-right prismatic bounce)
-            let rim = exp(-abs(d + 1.0) * 1.18);
-            let key_lobe = pow(max(dot(n, normalize(vec2<f32>(-0.66, -0.75))), 0.0), 2.3);
-            let fill_lobe = pow(max(dot(n, normalize(vec2<f32>(0.66, 0.75))), 0.0), 2.1);
-            let rim_col_key = mix(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.88, 0.95, 1.0), is_dark);
-            let rim_col_fill = mix(accent, vec3<f32>(0.76, 0.62, 1.0), 0.35);
+            // Subtle overhead milky scatter sheen inside the top half of the glass
+            let top_sheen = (1.0 - rel_y) * mix(0.12, 0.048, is_dark);
+            glass = glass + vec3<f32>(0.95, 0.97, 1.0) * top_sheen;
 
-            glass = glass + rim_col_key * rim * (0.14 + 0.56 * key_lobe);
-            glass = glass + rim_col_fill * rim * (0.06 + 0.32 * fill_lobe);
-            glass = glass + vec3<f32>(1.0) * pow(edge, 3.4) * mix(0.18, 0.09, is_dark);
+            // Pure achromatic crystal Fresnel rim wrapping every curved corner (no neon tint)
+            let rim = exp(-abs(d + 0.65) * 2.15);
+            let key_lobe = pow(max(dot(n, normalize(vec2<f32>(-0.62, -0.78))), 1e-4), 2.0);
+            let fill_lobe = pow(max(dot(n, normalize(vec2<f32>(0.62, 0.78))), 1e-4), 2.6);
+            let crystal = vec3<f32>(0.95, 0.97, 1.0);
+            let rim_str = mix(
+                0.24 + 0.66 * key_lobe + 0.24 * fill_lobe,
+                0.13 + 0.56 * key_lobe + 0.24 * fill_lobe,
+                is_dark
+            );
+            glass = glass + crystal * rim * rim_str;
+
+            // Soft inner bright meniscus lip (Apple Liquid Glass curved bezel reflection)
+            let lip_t = (d + 2.6) / 3.0;
+            let lip = exp(-(lip_t * lip_t));
+            let lip_str = mix(0.10 + 0.16 * key_lobe, 0.045 + 0.095 * key_lobe, is_dark);
+            glass = glass + crystal * lip * lip_str;
+            glass = glass + crystal * smoothstep(0.0, 1.0, -n.y) * pow(h_safe, 2.6) * mix(0.10, 0.06, is_dark);
 
             let cov = 1.0 - smoothstep(-0.85, 0.85, d);
             col = mix(col, clamp(glass, vec3<f32>(0.0), vec3<f32>(1.0)), cov);
@@ -1259,10 +1318,10 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     }
 
     // Smooth anti-aliased outer rounded corners of the Gargantua stage
-    let stage_r = u.accent.w;
+    let stage_r = u.flags.x;
     let d_stage = sd_round_box(p_px - stage_sz * 0.5, stage_sz * 0.5, stage_r);
     let stage_alpha = 1.0 - smoothstep(-0.85, 0.85, d_stage);
-    return vec4<f32>(col, stage_alpha);
+    return vec4<f32>(from_perceptual(col, is_srgb), stage_alpha);
 }
 "#;
 
@@ -1525,7 +1584,7 @@ impl SingularityState {
             let hh = r.height() * 0.5;
             let idx = self.glass_lens_count as usize;
             self.glass_lenses_rect[idx] = [cx, cy, hw, hh];
-            let bezel = (r.height() * 0.36).clamp(11.0, 22.0);
+            let bezel = (r.height() * 0.44).clamp(11.0, 24.0);
             self.glass_lenses_meta[idx] = [rounding as f32, bezel, 1.0, 0.0];
             self.glass_lens_count += 1;
         }
@@ -2402,7 +2461,7 @@ pub struct SingularityGpuResources {
     kawase_up_ubos: [wgpu::Buffer; 2],
     overlay_ubo: wgpu::Buffer,
     glass_ubo: wgpu::Buffer,
-    glass_blur_ubos: [wgpu::Buffer; 2],
+    glass_blur_ubos: [wgpu::Buffer; 4],
 
     // Dynamic vertex / instance buffers
     line_vbo: wgpu::Buffer,
@@ -2441,7 +2500,7 @@ pub struct SingularityGpuResources {
     glass_scene: RenderTarget,
     glass_blur_a: RenderTarget,
     glass_blur_b: RenderTarget,
-    glass_blur_bgs: [wgpu::BindGroup; 2],
+    glass_blur_bgs: [wgpu::BindGroup; 4],
     ios_glass_bg: wgpu::BindGroup,
 
     // Offscreen render targets
@@ -2561,6 +2620,8 @@ impl SingularityGpuResources {
         let glass_blur_ubos = [
             mk_ubo("glass_blur0_ubo", std::mem::size_of::<KawaseUniforms>() as u64),
             mk_ubo("glass_blur1_ubo", std::mem::size_of::<KawaseUniforms>() as u64),
+            mk_ubo("glass_blur2_ubo", std::mem::size_of::<KawaseUniforms>() as u64),
+            mk_ubo("glass_blur3_ubo", std::mem::size_of::<KawaseUniforms>() as u64),
         ];
 
         let line_vbo = device.create_buffer(&wgpu::BufferDescriptor {
@@ -3260,13 +3321,13 @@ impl SingularityGpuResources {
         device: &wgpu::Device,
         kawase_bgl: &wgpu::BindGroupLayout,
         ios_glass_bgl: &wgpu::BindGroupLayout,
-        glass_blur_ubos: &[wgpu::Buffer; 2],
+        glass_blur_ubos: &[wgpu::Buffer; 4],
         glass_ubo: &wgpu::Buffer,
         glass_scene: &RenderTarget,
         glass_blur_a: &RenderTarget,
         glass_blur_b: &RenderTarget,
         s_linear: &wgpu::Sampler,
-    ) -> ([wgpu::BindGroup; 2], wgpu::BindGroup) {
+    ) -> ([wgpu::BindGroup; 4], wgpu::BindGroup) {
         let mk = |label: &str, ubo: &wgpu::Buffer, view: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
@@ -3281,6 +3342,8 @@ impl SingularityGpuResources {
         let blur_bgs = [
             mk("gblur0", &glass_blur_ubos[0], &glass_scene.view),
             mk("gblur1", &glass_blur_ubos[1], &glass_blur_a.view),
+            mk("gblur2", &glass_blur_ubos[2], &glass_blur_b.view),
+            mk("gblur3", &glass_blur_ubos[3], &glass_blur_a.view),
         ];
         let glass_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ios_glass_bg"),
@@ -3482,7 +3545,7 @@ impl CallbackTrait for SingularityPaintCallback {
                 f.bh_strength,
                 f.shockwave,
                 if res.is_srgb_target { 1.0 } else { 0.0 },
-                (17.5 / css_h).clamp(0.0, 0.12),
+                (((crate::ui::theme::R_STAGE as f32) - 1.0).max(0.0) / css_h).clamp(0.0, 0.12),
             ],
         };
         queue.write_buffer(&res.shade_ubo, 0, bytemuck::bytes_of(&shade_u));
@@ -3676,17 +3739,25 @@ impl CallbackTrait for SingularityPaintCallback {
                 }
             }
 
-            // 2-Pass Frosted Kawase Blur (glass_scene -> glass_blur_a -> glass_blur_b)
-            let b0 = KawaseUniforms {
-                params: [1.6 / res.glass_scene.w as f32, 1.6 / res.glass_scene.h as f32, 1.0, 0.0],
-                cam: [0.0; 4],
-            };
-            queue.write_buffer(&res.glass_blur_ubos[0], 0, bytemuck::bytes_of(&b0));
-            {
+            // 4-Pass Progressive Kawase Blur (scene -> a -> b -> a -> b) for silky optical frost
+            let bw = res.glass_blur_a.w as f32;
+            let bh = res.glass_blur_a.h as f32;
+            let steps = [0.75f32, 1.25, 2.25, 3.25];
+            for (pass, spread) in steps.iter().enumerate() {
+                let bu = KawaseUniforms {
+                    params: [spread / bw, spread / bh, 1.0, 0.0],
+                    cam: [0.0; 4],
+                };
+                queue.write_buffer(&res.glass_blur_ubos[pass], 0, bytemuck::bytes_of(&bu));
+                let target_view = if pass % 2 == 0 {
+                    &res.glass_blur_a.view
+                } else {
+                    &res.glass_blur_b.view
+                };
                 let mut rp = egui_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("ios_glass_blur_a"),
+                    label: Some("ios_glass_blur"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &res.glass_blur_a.view,
+                        view: target_view,
                         resolve_target: None,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -3698,35 +3769,11 @@ impl CallbackTrait for SingularityPaintCallback {
                     ..Default::default()
                 });
                 rp.set_pipeline(&res.glass_blur_pipeline);
-                rp.set_bind_group(0, &res.glass_blur_bgs[0], &[]);
+                rp.set_bind_group(0, &res.glass_blur_bgs[pass], &[]);
                 rp.draw(0..3, 0..1);
             }
 
-            let b1 = KawaseUniforms {
-                params: [1.25 / res.glass_blur_a.w as f32, 1.25 / res.glass_blur_a.h as f32, 1.0, 0.0],
-                cam: [0.0; 4],
-            };
-            queue.write_buffer(&res.glass_blur_ubos[1], 0, bytemuck::bytes_of(&b1));
-            {
-                let mut rp = egui_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("ios_glass_blur_b"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &res.glass_blur_b.view,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                        depth_slice: None,
-                    })],
-                    depth_stencil_attachment: None,
-                    ..Default::default()
-                });
-                rp.set_pipeline(&res.glass_blur_pipeline);
-                rp.set_bind_group(0, &res.glass_blur_bgs[1], &[]);
-                rp.draw(0..3, 0..1);
-            }
-
+            let stage_r = (crate::ui::theme::R_STAGE as f32 - 1.0).max(0.0);
             let glass_u = IosGlassUniforms {
                 stage: [
                     css_w,
@@ -3734,7 +3781,7 @@ impl CallbackTrait for SingularityPaintCallback {
                     f.glass_lens_count as f32,
                     if f.is_dark { 1.0 } else { 0.0 },
                 ],
-                accent: [f.accent_srgb[0], f.accent_srgb[1], f.accent_srgb[2], 17.5],
+                flags: [stage_r, if res.is_srgb_target { 1.0 } else { 0.0 }, 0.0, 0.0],
                 lens_rect: f.glass_lenses_rect,
                 lens_meta: f.glass_lenses_meta,
             };

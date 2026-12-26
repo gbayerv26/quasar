@@ -9,7 +9,7 @@ use crate::gpu::silicon_die::DieCameraPreset;
 use crate::sys::types::CoreTelemetry;
 use crate::ui::format::{fmt_cache_kb, fmt_mb, fmt_mb_s, fmt_mhz, fmt_pct};
 use crate::ui::icons::Icon;
-use crate::ui::theme::{load_color, load_tone, with_alpha, QuasarTheme, Tone};
+use crate::ui::theme::{load_color, load_tone, with_alpha, QuasarTheme, Tone, R_CONTROL, R_WELL};
 use crate::ui::widgets::{
     badge, btn_glass_pill, btn_sm, card_header, chip, empty_state, eyebrow, glass_card, glass_well,
     help_tip, hud_card, legend_popover_button, meter, page_header,
@@ -246,7 +246,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                 .fixed_pos(Pos2::new(hx, hy))
                 .interactable(false)
                 .show(ui.ctx(), |ui| {
-                    hud_card(ui, theme, 12, Margin::same(10), |ui| {
+                    hud_card(ui, theme, R_WELL, Margin::same(10), |ui| {
                         ui.set_width(196.0);
                         ui.label(RichText::new(&hud.title).size(11.5).strong().color(theme.fg));
                         ui.label(RichText::new(&hud.subtitle).size(10.0).color(theme.fg_muted));
@@ -536,7 +536,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                                         let p = ui.painter();
                                         p.rect(
                                             rect,
-                                            CornerRadius::same(10),
+                                            CornerRadius::same(R_CONTROL),
                                             bg,
                                             stroke,
                                             egui::StrokeKind::Inside,

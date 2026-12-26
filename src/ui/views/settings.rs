@@ -5,7 +5,7 @@ use egui::{Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke, Ui, Ve
 use crate::app::{QuasarApp, ToastKind, UpdateStatus, ViewId};
 use crate::sys::updater::CURRENT_VERSION;
 use crate::ui::format::{fmt_kb_s, fmt_mb, fmt_pct};
-use crate::ui::theme::{parse_hex_rgb, QuasarTheme, SurfaceMaterial, Tone, ACCENT_PRESETS};
+use crate::ui::theme::{parse_hex_rgb, QuasarTheme, SurfaceMaterial, Tone, ACCENT_PRESETS, R_WELL};
 use crate::ui::widgets::{
     badge, btn_danger, btn_primary_sm, btn_sm, card_header, elevate_button, glass_card,
     glass_well, help_tip, legend_popover_button, notice, page_header, segmented, setting_row,
@@ -223,7 +223,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                 let frame = egui::Frame::NONE
                     .fill(if active { theme.accent_soft } else { theme.surface_2 })
                     .stroke(Stroke::new(1.0, if active { theme.accent } else { theme.border }))
-                    .corner_radius(CornerRadius::same(10))
+                    .corner_radius(CornerRadius::same(R_WELL))
                     .inner_margin(egui::Margin::same(8))
                     .show(&mut cols[i], |ui| {
                         ui.vertical_centered(|ui| {

@@ -3,6 +3,22 @@
 
 use egui::{Color32, CornerRadius, Stroke, Visuals};
 
+// Shared corner-radius ("arc") scale — outer_r - padding == inner_r for concentric curves.
+pub const R_STAGE: u8 = 18;
+pub const R_CARD: u8 = 16;
+pub const R_WELL: u8 = 12;
+pub const R_CONTROL: u8 = 10;
+pub const R_BUTTON: u8 = 8;
+pub const R_INNER: u8 = 7;
+pub const R_TAG: u8 = 6;
+pub const R_PILL: u8 = 99;
+
+// Shared control heights so adjacent buttons and pills align across headers, toolbars, and pods.
+pub const H_BTN: f32 = 30.0;
+pub const H_BTN_SM: f32 = 26.0;
+pub const H_STAGE_INNER: f32 = 24.0;
+pub const H_STAGE_BAR: f32 = 30.0;
+
 #[derive(Debug, Clone, Copy)]
 pub struct AccentPreset {
     pub id: &'static str,
@@ -344,16 +360,16 @@ impl QuasarTheme {
             rim_top,
         ) = match (is_dark, material) {
             (true, SurfaceMaterial::IosGlass) => (
-                Color32::from_rgb(7, 9, 16),
-                Color32::from_rgba_unmultiplied(14, 18, 28, 212),
-                Color32::from_rgba_unmultiplied(20, 25, 39, 178),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 32),
+                Color32::from_rgb(7, 8, 12),
+                Color32::from_rgba_unmultiplied(18, 21, 30, 198),
+                Color32::from_rgba_unmultiplied(24, 28, 38, 166),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 30),
                 Color32::from_rgba_unmultiplied(255, 255, 255, 48),
-                Color32::from_rgba_unmultiplied(16, 21, 34, 152),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 72),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 46),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 118),
+                Color32::from_rgba_unmultiplied(22, 26, 36, 148),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 62),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 38),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 128),
             ),
             (true, SurfaceMaterial::LiquidGlass) => (
                 Color32::from_rgb(6, 8, 13),
@@ -392,16 +408,16 @@ impl QuasarTheme {
                 Color32::TRANSPARENT,
             ),
             (false, SurfaceMaterial::IosGlass) => (
-                Color32::from_rgb(232, 238, 250),
-                Color32::from_rgba_unmultiplied(248, 251, 255, 216),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 186),
-                Color32::from_rgba_unmultiplied(15, 23, 42, 14),
-                Color32::from_rgba_unmultiplied(15, 23, 42, 24),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 248),
-                Color32::from_rgba_unmultiplied(250, 252, 255, 172),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 235),
-                Color32::from_rgba_unmultiplied(15, 23, 42, 34),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 245),
+                Color32::from_rgb(236, 240, 247),
+                Color32::from_rgba_unmultiplied(250, 252, 255, 206),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 176),
+                Color32::from_rgba_unmultiplied(15, 23, 42, 13),
+                Color32::from_rgba_unmultiplied(15, 23, 42, 22),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 246),
+                Color32::from_rgba_unmultiplied(252, 253, 255, 168),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 224),
+                Color32::from_rgba_unmultiplied(15, 23, 42, 28),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 240),
             ),
             (false, SurfaceMaterial::LiquidGlass) => (
                 Color32::from_rgb(233, 238, 248),
@@ -530,31 +546,31 @@ impl QuasarTheme {
         visuals.selection.stroke = Stroke::new(1.0, self.accent);
         visuals.hyperlink_color = self.accent_text;
         visuals.window_stroke = Stroke::new(1.0, self.border);
-        visuals.window_corner_radius = CornerRadius::same(14);
+        visuals.window_corner_radius = CornerRadius::same(R_CARD);
 
         visuals.widgets.noninteractive.bg_fill = self.surface_2;
         visuals.widgets.noninteractive.weak_bg_fill = self.surface_2;
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, self.border);
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, self.fg);
-        visuals.widgets.noninteractive.corner_radius = CornerRadius::same(10);
+        visuals.widgets.noninteractive.corner_radius = CornerRadius::same(R_CONTROL);
 
         visuals.widgets.inactive.bg_fill = self.surface_2;
         visuals.widgets.inactive.weak_bg_fill = self.surface_2;
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, self.border);
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, self.fg);
-        visuals.widgets.inactive.corner_radius = CornerRadius::same(10);
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(R_CONTROL);
 
         visuals.widgets.hovered.bg_fill = self.surface_2_hover;
         visuals.widgets.hovered.weak_bg_fill = self.surface_2_hover;
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, with_alpha(self.accent_rgb, 0.45));
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, self.fg);
-        visuals.widgets.hovered.corner_radius = CornerRadius::same(10);
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(R_CONTROL);
 
         visuals.widgets.active.bg_fill = self.accent_soft_strong;
         visuals.widgets.active.weak_bg_fill = self.accent_soft_strong;
         visuals.widgets.active.bg_stroke = Stroke::new(1.0, self.accent);
         visuals.widgets.active.fg_stroke = Stroke::new(1.0, self.fg);
-        visuals.widgets.active.corner_radius = CornerRadius::same(10);
+        visuals.widgets.active.corner_radius = CornerRadius::same(R_CONTROL);
 
         ctx.set_visuals(visuals);
     }

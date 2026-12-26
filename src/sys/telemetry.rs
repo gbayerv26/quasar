@@ -54,6 +54,7 @@ struct CachedAttrs {
 pub struct TelemetryCollector {
     network: super::network::NetworkCollector,
     gpu: super::gpu::GpuCollector,
+    game_detector: super::game_detect::GameDetector,
     proc_buf: AlignedBuf,
     core_buf: Vec<SystemProcessorPerformanceInformation>,
     mhz_buf: Vec<PROCESSOR_POWER_INFORMATION>,
@@ -264,6 +265,7 @@ impl TelemetryCollector {
         Self {
             network: Default::default(),
             gpu: super::gpu::GpuCollector::new(),
+            game_detector: super::game_detect::GameDetector::new(),
             proc_buf,
             core_buf,
             mhz_buf: vec![PROCESSOR_POWER_INFORMATION::default(); n_cores],
@@ -365,6 +367,7 @@ impl TelemetryCollector {
         let total_cap_100ns = dt_secs * 10_000_000.0 * n_cores as f64;
 
         let mut alive = HashSet::with_capacity(raw_procs.len());
+        let mut create_times = HashMap::with_capacity(raw_procs.len());
         let mut processes = Vec::with_capacity(raw_procs.len());
         let (mut total_io_kb_s, mut total_rd_kb_s, mut total_wr_kb_s) = (0.0f64, 0.0f64, 0.0f64);
         let (mut thread_count, mut handle_count) = (0u32, 0u32);
@@ -375,6 +378,7 @@ impl TelemetryCollector {
 
         for r in raw_procs {
             alive.insert(r.pid);
+            create_times.insert(r.pid, r.create_time);
             thread_count = thread_count.saturating_add(r.threads);
             handle_count = handle_count.saturating_add(r.handles);
             if r.pid == fg_pid {
@@ -463,6 +467,7 @@ impl TelemetryCollector {
                 io_priority: attr.io_priority.clone(),
                 memory_priority: attr.memory_priority,
                 is_foreground: is_fg,
+                is_game: false,
                 restrained_by_probalance: false,
                 cpu_cap_pct: None,
                 matched_rule_id: None,
@@ -479,10 +484,18 @@ impl TelemetryCollector {
                 .then_with(|| b.working_set_mb.total_cmp(&a.working_set_mb))
         });
 
+        let timestamp_ms = now_ms();
         let memory = query_memory_telemetry();
         let power = query_power_telemetry(idle_seconds(), keep_awake_active);
         let network = self.network.sample(&processes, probe_enabled);
         let gpu = self.gpu.sample();
+        let (active_game_pid, active_game_name) = self.game_detector.detect(
+            &mut processes,
+            &create_times,
+            fg_pid,
+            gpu.util_pct,
+            timestamp_ms,
+        );
         let mut storage = query_storage_live();
         if !live_counters_available() {
             storage.read_mb_s = total_rd_kb_s / 1024.0;
@@ -497,7 +510,7 @@ impl TelemetryCollector {
         );
 
         TelemetrySnapshot {
-            timestamp_ms: now_ms(),
+            timestamp_ms,
             total_cpu_pct,
             total_dpc_pct,
             total_io_kb_s,
@@ -519,6 +532,8 @@ impl TelemetryCollector {
             vitality_score,
             dpc_alert,
             gpu,
+            active_game_pid,
+            active_game_name,
         }
     }
 }

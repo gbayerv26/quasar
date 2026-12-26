@@ -104,6 +104,8 @@ pub struct ProcessEntry {
     pub memory_priority: u8,
     pub is_foreground: bool,
     pub is_protected: bool,
+    #[serde(default)]
+    pub is_game: bool,
     pub restrained_by_probalance: bool,
     pub cpu_cap_pct: Option<u8>,
     pub matched_rule_id: Option<String>,
@@ -142,6 +144,10 @@ pub struct TelemetrySnapshot {
     // ---- v4 additions
     #[serde(default)]
     pub gpu: GpuLiveTelemetry,
+    #[serde(default)]
+    pub active_game_pid: Option<u32>,
+    #[serde(default)]
+    pub active_game_name: Option<String>,
 }
 
 // ---------------------------------------------------------------- 2.3 Privilege / theme / plans

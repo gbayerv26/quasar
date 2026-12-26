@@ -6,22 +6,22 @@
 
   <p>
     <a href="https://github.com/gbayerv26/quasar/releases/latest">
-      <img src="https://img.shields.io/badge/Download-v3.1.0%20Setup%20%26%20Portable-0ea5e9?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Quasar v3.1.0" />
+      <img src="docs/assets/badges/download-v3.2.0.svg" alt="Download Quasar v3.2.0" />
     </a>
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/100%25%20Pure%20Rust-Native%20DX12%20%7C%20Zero%20WebView-f97316?style=flat-square&logo=rust&logoColor=white" alt="100% Pure Rust" />
-    <img src="https://img.shields.io/badge/New%20in%20v3.1-SHA--256%20Auto--Updater-38bdf8?style=flat-square" alt="SHA-256 Auto-Updater" />
-    <img src="https://img.shields.io/badge/PCIe%20MSI--X-Smart%20IRQ%20Steering-06b6d4?style=flat-square" alt="PCIe MSI-X & IRQ Steering" />
-    <img src="https://img.shields.io/badge/Safety-100%25%20Ring--3%20(Zero%20Drivers)-22c55e?style=flat-square" alt="100% Ring-3 Safe" />
-    <img src="https://img.shields.io/badge/Privacy-Zero%20Telemetry-8b5cf6?style=flat-square" alt="Zero Telemetry" />
-    <img src="https://img.shields.io/badge/License-MIT-94a3b8?style=flat-square" alt="MIT License" />
+    <img src="docs/assets/badges/pure-rust.svg" alt="100% Pure Rust" />
+    <img src="docs/assets/badges/auto-updater.svg" alt="SHA-256 Auto-Updater" />
+    <img src="docs/assets/badges/pcie-msix.svg" alt="PCIe MSI-X & IRQ Steering" />
+    <img src="docs/assets/badges/ring3-safe.svg" alt="100% Ring-3 Safe" />
+    <img src="docs/assets/badges/zero-telemetry.svg" alt="Zero Telemetry" />
+    <img src="docs/assets/badges/license-mit.svg" alt="MIT License" />
   </p>
 
   <p>
     <a href="#visual-tour">Screenshots</a> ·
-    <a href="#get-quasar-v310">Download</a> ·
+    <a href="#get-quasar-v320">Download</a> ·
     <a href="#the-research-behind-quasar">The Research</a> ·
     <a href="docs/USER_GUIDE.md">User Guide</a> ·
     <a href="docs/HOW_QUASAR_WORKS.md">How It Works</a> ·
@@ -93,14 +93,14 @@ Flip from the calm Standard cockpit into an 11-view Pro Mode workbench with virt
 
 ---
 
-## Get Quasar v3.1.0
+## Get Quasar v3.2.0
 
-Choose whichever fits your workflow — **both** editions include silent, zero-UAC Windows startup (AC & battery) and **automatic SHA-256 verified self-updates** from GitHub Releases every time Quasar opens or boots:
+Choose whichever fits your workflow — **both** editions enforce a single running instance (re-launching wakes and focuses the active window from the tray), include silent, zero-UAC Windows startup (AC & battery), and run **automatic SHA-256 verified self-updates** from GitHub Releases every time Quasar opens or boots:
 
 | Edition | Best For | Startup &amp; Auto-Updates |
 | --- | --- | --- |
-| [**Windows Setup Installer**](https://github.com/gbayerv26/quasar/releases/latest) (`Quasar-v3.1.0-Setup.exe`) | Most users — 1-click install to `Program Files`, Start Menu &amp; Desktop shortcuts, clean Windows Uninstall | Silent tray boot + automatic SHA-256 GitHub self-updates enabled out of the box |
-| [**Standalone Portable**](https://github.com/gbayerv26/quasar/releases/latest) (`Quasar-v3.1.0-Portable.exe`) | USB drives, clean setups, zero installation footprint | Automatic SHA-256 self-updates built in; toggle **Settings → Start with Windows** for silent boot |
+| [**Windows Setup Installer**](https://github.com/gbayerv26/quasar/releases/latest) (`Quasar-v3.2.0-Setup.exe`) | Most users — 1-click install to `Program Files`, Start Menu &amp; Desktop shortcuts, clean Windows Uninstall | Silent tray boot + automatic SHA-256 GitHub self-updates enabled out of the box |
+| [**Standalone Portable**](https://github.com/gbayerv26/quasar/releases/latest) (`Quasar-v3.2.0-Portable.exe`) | USB drives, clean setups, zero installation footprint | Automatic SHA-256 self-updates built in; toggle **Settings → Start with Windows** for silent boot |
 
 > **System Requirements:** Windows 11 (64-bit). Quasar launches with Administrator privileges automatically to unlock full Ring-3 Windows controls without installing any kernel driver. Automatic updates use native Windows WinHTTP + BCrypt SHA-256 verification with an atomic `.old` rollback (toggleable anytime in **Settings**).
 
@@ -117,14 +117,14 @@ Shared legacy `INTx` lines and crowded **Core 0** interrupt queues cause micro-s
 - **Immutable Safety Shield & Atomic Rollback:** Locks boot SATA/RAID (`storahci`, `iaStor*`) and chipset bridges read-only, never auto-forces MSI on `HDAudBus` (prevents audio crackle), preserves multi-queue `stornvme` spread, tracks exact **Pending Reboot** state across restarts, and backs up factory keys for 1-click Undo & **Restore Windows Defaults**.
 - **Proven Companion Controls (Zero BCD Myths):** Includes AC-guardrailed **PCIe ASPM** (eliminates 100–130+ µs L1.2 wake spikes), **USB Selective Suspend** (AC), live **System Timer Resolution** readout, and **QPC Hygiene** verification — while refusing harmful `bcdedit` hacks that break Windows 11 Invariant TSC.
 
-### 2. Anti-Stutter CPU & Hybrid Silicon Governance (`ProBalance 3.5`)
-- **Hysteresis-Gated Restraint:** Waits for sustained contention before lowering runaway background hogs' CPU/I/O priority and engaging **EcoQoS**, then releases immediately on focus or exit.
-- **Online Kernel DPC Awareness:** Tracks live DPC latency EWMA and tightens thresholds automatically during interrupt spikes.
-- **Hybrid P-Core / E-Core Steering & Call Shield:** Steers persistent background hogs onto **E-cores** and automatically shields active **Zoom, Teams, Discord, OBS, and Webex** calls/streams.
+### 2. Multi-Signal Game Detection & Anti-Stutter CPU Governance (`ProBalance 3.5` · *Upgraded in v3.2.0*)
+- **6-Signal Ring-3 Game Detection (`src/sys/game_detect.rs`):** Detects games without hardcoding titles by combining Windows `GameConfigStore`, library & engine path/file signatures (Steam, Epic, Xbox, GOG, Unity, Unreal, Godot, DirectStorage, SteamAPI, EOS), launcher parent-tree inheritance, loaded 3D graphics modules (`d3d11`/`d3d12`/`vulkan-1`/`dxgi`), and borderless/exclusive fullscreen state — with sticky child-tree tracking across alt-tabs and loading screens.
+- **Reversible Game-Session Optimization:** Automatically promotes active games (`EcoQoS` off, `AboveNormal` priority, `High` I/O, `M5` memory priority, `P-Core` / `CCD0` soft CPU sets), shifts Windows power overlay & Hardware EPP to low-latency Gaming mode (immune to gamepad idle drops), suppresses background tray ICMP probes, and restores every change cleanly when the game exits.
+- **Hysteresis-Gated Restraint & Online DPC Awareness:** Waits for sustained contention before lowering runaway background hogs' CPU/I/O priority, steers persistent hogs onto **E-cores**, tightens background restraint during active gaming or DPC spikes, and shields active **Zoom, Teams, Discord, OBS, and Webex** calls/streams.
 
-### 3. Anti-Thrash Memory Governance (`SmartTrim 2.5`)
-- **TMO-Inspired PI Pressure Control:** Modeled on Meta's *Transparent Memory Offloading* feedback control — scales gently with real pressure and backs off immediately if refault velocity rises.
-- **Memory-Fit Coldness Ranking:** Demotes truly stagnant background bloat to low page priority (`M2`) first and only trims proven **Cold** processes (never foreground, active, or protected apps).
+### 3. Anti-Thrash Memory Governance (`SmartTrim 2.5` · *Upgraded in v3.2.0*)
+- **Permanent Game & Active-Load Immunity:** Detected games, their child trees, recently focused apps (60s grace), and actively streaming processes (`≥ 512 KB/s` disk I/O) are strictly exempt from both automatic and manual cold trims — preventing mid-game stutters and loading-screen page-fault thrashing.
+- **TMO-Inspired PI Pressure Control:** Modeled on Meta's *Transparent Memory Offloading* feedback control — scales gently with real pressure, backs off immediately if refault velocity rises, and raises Gaming-mode pressure thresholds to `≥ 88%` while shielding voice apps.
 - **8-Priority Standby Visibility:** Inspects and selectively purges low-priority Standby buckets (`P0–P4`) without wiping warm caches (`P5–P7`).
 
 ### 4. Hardware-Aware Energy, SSD & Network Governance
@@ -132,8 +132,8 @@ Shared legacy `INTx` lines and crowded **Core 0** interrupt queues cause micro-s
 - **SSD-Safe Storage Care:** Distinguishes NVMe/SSD from HDD (**never defrags SSDs**), exposes DirectStorage **BypassIO** & SMART health, triggers safe ReTrim, and skips locked cache files.
 - **Bufferbloat & Latency Intelligence:** Measures live latency/jitter grades, benchmarks encrypted **DNS-over-HTTPS** resolvers (Cloudflare, Quad9, Google, AdGuard), tunes TCP **BBR2** with automatic loopback rollback, and manages per-app **DSCP QoS** policies.
 
-### 5. Real-Time DirectX 12 GPU Cockpit in ~14 MB RAM
-- Native **WGSL** shaders power both the **Orbital Singularity × 5D Bulk** and the **3D Silicon Micro-Die**, framed by real-time GPU **iOS Liquid Glass** refraction, **Obsidian Glass**, **Windows 11 Mica**, or **Solid** contrast — dropping to **0% GPU** in the System Tray.
+### 5. Real-Time DirectX 12 GPU Cockpit in ~14 MB RAM (*Upgraded in v3.2.0*)
+- Native **WGSL** shaders power both the **Orbital Singularity × 5D Bulk** and the **3D Silicon Micro-Die**, framed by a 4-pass Kawase optical **iOS Liquid Glass** refraction shader with unified geometry tokens, **Obsidian Glass**, **Windows 11 Mica**, or **Solid** contrast — enforcing a single session instance and dropping to **0% GPU** in the System Tray.
 
 ---
 

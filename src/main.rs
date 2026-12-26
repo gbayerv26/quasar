@@ -59,10 +59,21 @@ fn build_lean_wgpu_config() -> WgpuConfiguration {
 }
 
 fn main() -> eframe::Result {
+    let cli_minimized = std::env::args()
+        .any(|a| a.eq_ignore_ascii_case("--minimized") || a.eq_ignore_ascii_case("--tray"));
+    let wait_for_handoff = std::env::args()
+        .any(|a| a.starts_with("--updated-from=") || a.eq_ignore_ascii_case("--replace"));
+
+    // Enforce a single Quasar instance per Windows session; wake the running window if
+    // launched interactively while already open (or wait briefly during updater/UAC handoff).
+    let Some(single_instance) =
+        quasar_lib::sys::single_instance::acquire_single_instance(wait_for_handoff, !cli_minimized)
+    else {
+        return Ok(());
+    };
+
     let cfg = load_config();
-    let start_hidden = cfg.start_minimized
-        || std::env::args()
-            .any(|a| a.eq_ignore_ascii_case("--minimized") || a.eq_ignore_ascii_case("--tray"));
+    let start_hidden = cfg.start_minimized || cli_minimized;
 
     let mut viewport = ViewportBuilder::default()
         .with_title("Quasar — Adaptive Windows 11 Hardware Governor")
@@ -83,9 +94,10 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
 
+    let mut guard = Some(single_instance);
     eframe::run_native(
         "Quasar",
         options,
-        Box::new(move |cc| Ok(Box::new(QuasarApp::new(cc, start_hidden)))),
+        Box::new(move |cc| Ok(Box::new(QuasarApp::new(cc, start_hidden, guard.take())))),
     )
 }

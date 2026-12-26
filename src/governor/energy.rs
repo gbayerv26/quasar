@@ -3,6 +3,8 @@ use crate::sys::power::{set_epp_value, set_keep_awake, set_power_overlay};
 use crate::sys::types::{ArbiterConfig, LedgerEntry, TelemetrySnapshot};
 
 const WORKLOAD_HYSTERESIS_TICKS: u32 = 3;
+const GAMING_ENTER_TICKS: u32 = 1;
+const GAMING_EXIT_TICKS: u32 = 5;
 
 const HEAVY_COMPUTE_EXES: &[&str] = &[
     "rustc.exe",
@@ -64,19 +66,28 @@ impl EnergyGovernor {
 
     pub fn classify_workload(&mut self, snapshot: &TelemetrySnapshot, config: &ArbiterConfig) -> &str {
         let raw = classify_raw_workload(snapshot, config);
+        let needed = if raw == "Gaming" {
+            GAMING_ENTER_TICKS
+        } else if self.current_workload == "Gaming" {
+            GAMING_EXIT_TICKS
+        } else {
+            WORKLOAD_HYSTERESIS_TICKS
+        };
         if raw == self.current_workload {
             self.pending_workload = None;
             self.pending_ticks = 0;
-        } else if self.pending_workload.as_deref() == Some(raw) {
-            self.pending_ticks += 1;
-            if self.pending_ticks >= WORKLOAD_HYSTERESIS_TICKS {
+        } else {
+            if self.pending_workload.as_deref() == Some(raw) {
+                self.pending_ticks += 1;
+            } else {
+                self.pending_workload = Some(raw.to_string());
+                self.pending_ticks = 1;
+            }
+            if self.pending_ticks >= needed {
                 self.current_workload = raw.to_string();
                 self.pending_workload = None;
                 self.pending_ticks = 0;
             }
-        } else {
-            self.pending_workload = Some(raw.to_string());
-            self.pending_ticks = 1;
         }
         &self.current_workload
     }
@@ -313,6 +324,11 @@ pub fn classify_raw_workload(snapshot: &TelemetrySnapshot, config: &ArbiterConfi
         return "BatterySaving";
     }
 
+    // Active gaming takes priority over Idle (controllers/gamepads don't reset GetLastInputInfo).
+    if snapshot.active_game_pid.is_some() {
+        return "Gaming";
+    }
+
     if power.idle_seconds >= config.idle_saver_seconds
         && snapshot.total_cpu_pct < 20.0
         && !config.keep_awake
@@ -354,7 +370,13 @@ pub fn compute_power_target(
             }
         }
         "focus" => {
-            if workload == "Idle" {
+            if workload == "Gaming" {
+                if on_ac_power {
+                    ("performance", 0)
+                } else {
+                    ("balanced", 25)
+                }
+            } else if workload == "Idle" {
                 ("efficiency", 75)
             } else if on_ac_power {
                 ("balanced", 25)
@@ -365,6 +387,13 @@ pub fn compute_power_target(
         // "adaptive" (default)
         _ => match workload {
             "BatterySaving" => ("efficiency", 85),
+            "Gaming" => {
+                if on_ac_power {
+                    ("performance", 0)
+                } else {
+                    ("balanced", 25)
+                }
+            }
             "Idle" => ("efficiency", 80),
             "HeavyCompute" => {
                 if on_ac_power {
@@ -465,9 +494,30 @@ mod tests {
     #[test]
     fn intent_and_workload_map_to_expected_overlay_and_epp() {
         assert_eq!(compute_power_target("adaptive", "HeavyCompute", true), ("performance", 10));
+        assert_eq!(compute_power_target("adaptive", "Gaming", true), ("performance", 0));
+        assert_eq!(compute_power_target("adaptive", "Gaming", false), ("balanced", 25));
         assert_eq!(compute_power_target("adaptive", "Idle", true), ("efficiency", 80));
         assert_eq!(compute_power_target("throughput", "Interactive", true), ("performance", 0));
         assert_eq!(compute_power_target("quiet", "HeavyCompute", false), ("efficiency", 90));
+    }
+
+    #[test]
+    fn gaming_enters_immediately_overrides_gamepad_idle_and_exits_calmly() {
+        let mut gov = EnergyGovernor::new();
+        let cfg = default_config();
+
+        // Gamepad user: idle_seconds > 180 and low CPU, but active game is running -> immediate Gaming!
+        let mut game_snap = make_snap(14.0, 420, true, None);
+        game_snap.active_game_pid = Some(777);
+        game_snap.active_game_name = Some("VictoryBody.exe".into());
+        assert_eq!(gov.classify_workload(&game_snap, &cfg), "Gaming");
+
+        // Exit requires 5 calm non-gaming ticks so brief alt-tabs don't flap power overlay/EPP.
+        let desktop = make_snap(15.0, 0, true, None);
+        for _ in 0..4 {
+            assert_eq!(gov.classify_workload(&desktop, &cfg), "Gaming");
+        }
+        assert_eq!(gov.classify_workload(&desktop, &cfg), "Interactive");
     }
 
     #[test]

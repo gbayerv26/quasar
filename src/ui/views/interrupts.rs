@@ -11,7 +11,7 @@ use crate::sys::types::{
     InterruptChangeRequest, IrqDeviceClass, IrqDevicePolicy, IrqMode, IrqPriority, IrqSafetyTier,
     PciDeviceInterruptInfo,
 };
-use crate::ui::theme::{with_alpha, QuasarTheme, Tone};
+use crate::ui::theme::{with_alpha, QuasarTheme, Tone, R_CONTROL, R_TAG};
 use crate::ui::widgets::{
     badge, btn_danger, btn_ghost, btn_primary, btn_primary_sm, btn_sm, card_header, chip,
     empty_state, eyebrow, glass_card, glass_well, help_tip, legend_popover_button, notice,
@@ -627,7 +627,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                             let resp = egui::Frame::NONE
                                 .fill(frame_bg)
                                 .stroke(stroke)
-                                .corner_radius(CornerRadius::same(10))
+                                .corner_radius(CornerRadius::same(R_CONTROL))
                                 .inner_margin(egui::Margin::symmetric(10, 8))
                                 .show(ui, |ui| {
                                     ui.set_width((list_w - 28.0).max(240.0));
@@ -899,7 +899,7 @@ fn show_device_inspector(
                         )
                         .fill(fill)
                         .stroke(Stroke::new(1.0, stroke_col))
-                        .corner_radius(CornerRadius::same(6))
+                        .corner_radius(CornerRadius::same(R_TAG))
                         .min_size(Vec2::new(26.0, 21.0)),
                     )
                     .on_hover_text(format!(

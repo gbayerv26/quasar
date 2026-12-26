@@ -65,6 +65,8 @@ struct Policy {
     dpc_ewma: f32,
     /// True when the host CPU is hybrid and has non-empty E-core CPU Set IDs.
     has_e_cores: bool,
+    /// Optional topology target (`"p_cores"` on hybrid CPUs, `"ccd0"` on multi-CCD CPUs) for active games.
+    game_cpu_set_target: Option<&'static str>,
 }
 
 impl Policy {
@@ -77,11 +79,16 @@ impl Policy {
     ) -> HashMap<Key, Request> {
         let mut desired = HashMap::new();
         let mut groups: HashMap<String, Vec<&ProcessEntry>> = HashMap::new();
-        let tree = if cfg.intent_mode == "throughput" || workload == "HeavyCompute" {
-            build_foreground_tree(snap.foreground_pid, &snap.processes)
-        } else {
-            HashSet::new()
-        };
+        let tree = build_foreground_tree(snap.foreground_pid, &snap.processes);
+        let game_pids: HashSet<u32> = snap
+            .processes
+            .iter()
+            .filter(|p| p.is_game || snap.active_game_pid == Some(p.pid))
+            .map(|p| p.pid)
+            .collect();
+        let game_tree = build_process_trees(&game_pids, &snap.processes);
+        let gaming = workload == "Gaming" || snap.active_game_pid.is_some();
+
         let active_call_exes: HashSet<String> = if cfg.call_aware_probalance {
             snap.processes
                 .iter()
@@ -103,9 +110,16 @@ impl Policy {
         } else {
             cfg.probalance_system_load_pct
         };
+        let mut io_threshold = cfg.probalance_io_threshold_kb_s;
         if call_active {
             cpu_threshold = (cpu_threshold - 5.0).max(5.0);
             system = (system - 5.0).max(15.0);
+        }
+        if gaming {
+            // Aggressively fence background hogs & disk floods so game frame times and loading never stall.
+            cpu_threshold = (cpu_threshold - 8.0).max(8.0);
+            system = (system - 15.0).max(20.0);
+            io_threshold = (io_threshold * 0.5).max(8_000.0);
         }
         // Online DPC-latency EWMA: tighten restraint threshold smoothly when kernel DPC latency spikes.
         self.dpc_ewma = if self.dpc_ewma == 0.0 {
@@ -128,7 +142,45 @@ impl Policy {
                 self.history.remove(&pid);
                 continue;
             }
-            if p.is_foreground || pid == snap.foreground_pid {
+            let is_fg = p.is_foreground || pid == snap.foreground_pid;
+            // Detected games and their process trees are NEVER restrained, even while alt-tabbed or loading.
+            if game_tree.contains(&pid) {
+                self.history.remove(&pid);
+                let is_primary_game = p.is_game || snap.active_game_pid == Some(pid);
+                if is_primary_game && p.matched_rule_id.is_none() {
+                    request(
+                        Field::Eco,
+                        "off",
+                        "Game Mode: prevent Efficiency throttling",
+                    );
+                    request(
+                        Field::Memory,
+                        "5",
+                        "Game Mode: protect game working set",
+                    );
+                    if is_fg {
+                        request(
+                            Field::Priority,
+                            "AboveNormal",
+                            "Game Mode: foreground game priority boost",
+                        );
+                        request(
+                            Field::Io,
+                            "High",
+                            "Game Mode: fast asset & level streaming I/O",
+                        );
+                        if let Some(target_set) = self.game_cpu_set_target {
+                            request(
+                                Field::CpuSet,
+                                target_set,
+                                "Game Mode: steer game to optimal P-Cores / primary CCD",
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+            if is_fg {
                 self.history.remove(&pid);
                 if cfg.foreground_boost_enabled {
                     request(
@@ -164,25 +216,38 @@ impl Policy {
                 request(
                     Field::Priority,
                     "BelowNormal",
-                    "Sustained background CPU under system load",
+                    if gaming {
+                        "Game Mode: restrained background CPU hog"
+                    } else {
+                        "Sustained background CPU under system load"
+                    },
                 );
-                if cfg.probalance_apply_io_low {
+                if cfg.probalance_apply_io_low || gaming {
                     request(
                         Field::Io,
                         "Low",
-                        "Sustained background CPU under system load",
+                        if gaming {
+                            "Game Mode: restrained background CPU hog"
+                        } else {
+                            "Sustained background CPU under system load"
+                        },
                     );
                 }
-                if cfg.probalance_apply_eco_qos {
+                if cfg.probalance_apply_eco_qos || gaming {
                     request(
                         Field::Eco,
                         "on",
-                        "Sustained background CPU under system load",
+                        if gaming {
+                            "Game Mode: restrained background CPU hog"
+                        } else {
+                            "Sustained background CPU under system load"
+                        },
                     );
                 }
                 // Multi-primitive isolation: steer persistently saturated hogs to E-cores on hybrid silicon
                 // unless a user process rule owns this process.
-                if self.has_e_cores && h.cpu_active_ticks >= 3 && p.matched_rule_id.is_none() {
+                let e_core_ticks = if gaming { 2 } else { 3 };
+                if self.has_e_cores && h.cpu_active_ticks >= e_core_ticks && p.matched_rule_id.is_none() {
                     request(
                         Field::CpuSet,
                         "e_cores",
@@ -194,11 +259,19 @@ impl Policy {
             }
             let io = p.io_read_kb_s + p.io_write_kb_s;
             if h.io.update(
-                io >= cfg.probalance_io_threshold_kb_s,
-                io < cfg.probalance_io_threshold_kb_s * 0.4,
+                io >= io_threshold,
+                io < io_threshold * 0.4,
                 !cfg.probalance_enabled,
             ) {
-                request(Field::Io, "Low", "Sustained background I/O flood");
+                request(
+                    Field::Io,
+                    "Low",
+                    if gaming {
+                        "Game Mode: restrained background disk I/O flood"
+                    } else {
+                        "Sustained background I/O flood"
+                    },
+                );
             }
             let browser = matches!(
                 name.as_str(),
@@ -268,14 +341,25 @@ impl Field {
                 matches!(original, "Normal" | "BelowNormal" | "Idle")
             }
             (Self::Io, "Low") => matches!(original, "Normal" | "High"),
+            (Self::Io, "High") => matches!(original, "Normal" | "Low" | "VeryLow"),
             (Self::Memory, "2") => matches!(original, "3" | "4" | "5"),
+            (Self::Memory, "5") => matches!(original, "1" | "2" | "3" | "4"),
             (Self::Eco, "on") => matches!(original, "off" | "auto"),
-            (Self::CpuSet, "e_cores") => original == "default",
+            (Self::Eco, "off") => matches!(original, "on" | "auto"),
+            (Self::CpuSet, "e_cores" | "p_cores" | "ccd0") => original == "default",
             _ => false,
         }
     }
 
-    fn set(self, pid: u32, name: &str, value: &str, e_cores: &[u32]) -> Result<String, String> {
+    fn set(
+        self,
+        pid: u32,
+        name: &str,
+        value: &str,
+        e_cores: &[u32],
+        p_cores: &[u32],
+        ccd0: &[u32],
+    ) -> Result<String, String> {
         match self {
             Self::Priority => set_priority(pid, name, value),
             Self::Io => set_io_priority(pid, name, value),
@@ -285,13 +369,12 @@ impl Field {
                 name,
                 value.parse().map_err(|_| "Invalid memory priority")?,
             ),
-            Self::CpuSet => {
-                if value == "e_cores" && !e_cores.is_empty() {
-                    set_cpu_sets(pid, name, e_cores)
-                } else {
-                    set_cpu_sets(pid, name, &[])
-                }
-            }
+            Self::CpuSet => match value {
+                "e_cores" if !e_cores.is_empty() => set_cpu_sets(pid, name, e_cores),
+                "p_cores" if !p_cores.is_empty() => set_cpu_sets(pid, name, p_cores),
+                "ccd0" if !ccd0.is_empty() => set_cpu_sets(pid, name, ccd0),
+                _ => set_cpu_sets(pid, name, &[]),
+            },
         }
     }
 
@@ -320,6 +403,8 @@ pub struct ProBalanceGovernor {
     applied: HashMap<Key, Applied>,
     retry_after: HashMap<Key, u64>,
     e_core_cpu_sets: Vec<u32>,
+    p_core_cpu_sets: Vec<u32>,
+    ccd0_cpu_sets: Vec<u32>,
 }
 
 impl ProBalanceGovernor {
@@ -332,13 +417,30 @@ impl ProBalanceGovernor {
         self.e_core_cpu_sets = ids;
     }
 
+    pub fn set_topology_sets(&mut self, e_cores: Vec<u32>, p_cores: Vec<u32>, ccd0: Vec<u32>) {
+        self.policy.has_e_cores = !e_cores.is_empty();
+        self.policy.game_cpu_set_target = if !p_cores.is_empty() {
+            Some("p_cores")
+        } else if !ccd0.is_empty() {
+            Some("ccd0")
+        } else {
+            None
+        };
+        self.e_core_cpu_sets = e_cores;
+        self.p_core_cpu_sets = p_cores;
+        self.ccd0_cpu_sets = ccd0;
+    }
+
     pub fn is_restrained(&self, pid: u32) -> bool {
         [Field::Priority, Field::Io, Field::Eco, Field::Memory, Field::CpuSet]
             .iter()
             .any(|field| {
-                self.applied
-                    .get(&(pid, *field))
-                    .is_some_and(|a| a.target != "AboveNormal")
+                self.applied.get(&(pid, *field)).is_some_and(|a| {
+                    matches!(
+                        a.target,
+                        "BelowNormal" | "Low" | "on" | "2" | "e_cores"
+                    )
+                })
             })
     }
 
@@ -360,7 +462,14 @@ impl ProBalanceGovernor {
             .iter()
             .find(|((p, _), a)| *p == pid && a.entry_id == entry_id)
             .ok_or("This scheduling change has already been released")?;
-        let result = key.1.set(pid, &a.name, &a.original, &self.e_core_cpu_sets)?;
+        let result = key.1.set(
+            pid,
+            &a.name,
+            &a.original,
+            &self.e_core_cpu_sets,
+            &self.p_core_cpu_sets,
+            &self.ccd0_cpu_sets,
+        )?;
         self.applied.remove(&key);
         self.retry_after.insert(
             key,
@@ -371,7 +480,14 @@ impl ProBalanceGovernor {
 
     fn release(&mut self, key: Key, ledger: &mut DecisionLedger, reason: &str) -> LedgerEntry {
         let a = &self.applied[&key];
-        let result = key.1.set(key.0, &a.name, &a.original, &self.e_core_cpu_sets);
+        let result = key.1.set(
+            key.0,
+            &a.name,
+            &a.original,
+            &self.e_core_cpu_sets,
+            &self.p_core_cpu_sets,
+            &self.ccd0_cpu_sets,
+        );
         let ok = result.is_ok();
         let entry = ledger.push(
             "ProBalance",
@@ -450,7 +566,14 @@ impl ProBalanceGovernor {
                 if !field.should_change(&original, d.value) {
                     return Ok(None);
                 }
-                let detail = field.set(pid, name, d.value, &self.e_core_cpu_sets)?;
+                let detail = field.set(
+                    pid,
+                    name,
+                    d.value,
+                    &self.e_core_cpu_sets,
+                    &self.p_core_cpu_sets,
+                    &self.ccd0_cpu_sets,
+                )?;
                 Ok(Some((process, original, detail)))
             })();
             match result {
@@ -516,11 +639,17 @@ fn is_call_process(name: &str) -> bool {
 }
 
 fn build_foreground_tree(fg_pid: u32, processes: &[ProcessEntry]) -> HashSet<u32> {
-    let mut tree = HashSet::new();
     if fg_pid == 0 {
+        return HashSet::new();
+    }
+    build_process_trees(&HashSet::from([fg_pid]), processes)
+}
+
+fn build_process_trees(roots: &HashSet<u32>, processes: &[ProcessEntry]) -> HashSet<u32> {
+    let mut tree = roots.clone();
+    if tree.is_empty() {
         return tree;
     }
-    tree.insert(fg_pid);
     for _ in 0..5 {
         let mut added = false;
         for p in processes {
@@ -560,6 +689,7 @@ mod tests {
             memory_priority: 5,
             is_foreground: is_fg,
             is_protected: is_prot,
+            is_game: false,
             restrained_by_probalance: false,
             cpu_cap_pct: None,
             matched_rule_id: None,
@@ -904,5 +1034,51 @@ mod tests {
         snap.timestamp_ms = 10_001;
         let after = gov.tick(&snap, &cfg, &excluded, "Interactive", &mut ledger);
         assert!(!after.is_empty());
+    }
+
+    #[test]
+    fn game_mode_boosts_game_protects_alt_tab_loading_and_tightens_background_hogs() {
+        let mut policy = Policy {
+            has_e_cores: true,
+            game_cpu_set_target: Some("p_cores"),
+            ..Policy::default()
+        };
+        let cfg = default_config(); // cpu_thresh = 25 (Gaming -> 17), sys_load = 55 (Gaming -> 40)
+        let excluded = HashSet::new();
+
+        // Alt-tabbed game (PID 500) + child shader compiler (PID 501) loading hard + background hog (PID 600).
+        let mut game = make_proc(500, "VictoryBody.exe", 42.0, false, false);
+        game.is_game = true;
+        game.io_read_kb_s = 60_000.0;
+        let mut child = make_proc(501, "ShaderCompiler.exe", 35.0, false, false);
+        child.parent_pid = 500;
+        let hog = make_proc(600, "updater.exe", 19.0, false, false);
+
+        let mut snap = make_snapshot(
+            48.0,
+            100,
+            vec![make_proc(100, "discord.exe", 2.0, true, false), game.clone(), child.clone(), hog.clone()],
+        );
+        snap.detected_workload = "Gaming".into();
+        snap.active_game_pid = Some(500);
+
+        policy.evaluate(&snap, &cfg, &excluded, "Gaming");
+        let d2 = policy.evaluate(&snap, &cfg, &excluded, "Gaming");
+        // Game and its child shader worker are NEVER restrained even when alt-tabbed under high CPU/IO.
+        assert_eq!(d2.get(&(500, Field::Eco)).map(|r| r.value), Some("off"));
+        assert_eq!(d2.get(&(500, Field::Memory)).map(|r| r.value), Some("5"));
+        assert!(!d2.contains_key(&(500, Field::Priority)));
+        assert!(!d2.keys().any(|(pid, _)| *pid == 501));
+        // Background hog at 19% CPU / 48% system load IS restrained under tightened Gaming thresholds.
+        assert_eq!(d2.get(&(600, Field::Priority)).map(|r| r.value), Some("BelowNormal"));
+
+        // Focusing the game applies AboveNormal, High I/O, and P-Core steering.
+        snap.foreground_pid = 500;
+        snap.processes[0].is_foreground = false;
+        snap.processes[1].is_foreground = true;
+        let d_fg = policy.evaluate(&snap, &cfg, &excluded, "Gaming");
+        assert_eq!(d_fg.get(&(500, Field::Priority)).map(|r| r.value), Some("AboveNormal"));
+        assert_eq!(d_fg.get(&(500, Field::Io)).map(|r| r.value), Some("High"));
+        assert_eq!(d_fg.get(&(500, Field::CpuSet)).map(|r| r.value), Some("p_cores"));
     }
 }

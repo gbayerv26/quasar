@@ -1,4 +1,4 @@
-//! Quasar v2.1.0 — 100% Pure Rust Windows Setup Installer & Uninstaller.
+//! Quasar — 100% Pure Rust Windows Setup Installer & Uninstaller.
 //!
 //! Installs Quasar into `C:\Program Files\Quasar`, creates Start Menu & Desktop shortcuts,
 //! registers Windows Add/Remove Programs (`uninstall.exe --uninstall`), and configures the
@@ -68,8 +68,14 @@ enum SetupMsg {
     Done(Result<String, String>),
 }
 
+fn system32_exe(rel: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    PathBuf::from(root).join("System32").join(rel)
+}
+
 fn run_hidden(program: &str, args: &[&str]) -> Result<(), String> {
-    let out = Command::new(program)
+    let exe = system32_exe(program);
+    let out = Command::new(&exe)
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -93,24 +99,36 @@ fn create_shortcut(lnk: &Path, target: &Path, work_dir: &Path) -> Result<(), Str
     if let Some(parent) = lnk.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$ws = New-Object -ComObject WScript.Shell; \
-         $s = $ws.CreateShortcut('{}'); \
-         $s.TargetPath = '{}'; \
-         $s.WorkingDirectory = '{}'; \
-         $s.IconLocation = '{},0'; \
-         $s.Description = 'Quasar — Adaptive Windows 11 Resource Governor'; \
-         $s.Save()",
-        esc(lnk),
-        esc(target),
-        esc(work_dir),
-        esc(target),
-    );
-    run_hidden(
-        "powershell.exe",
-        &["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script],
-    )
+    const SCRIPT: &str = "\
+        $ws = New-Object -ComObject WScript.Shell; \
+        $s = $ws.CreateShortcut($env:QUASAR_LNK); \
+        $s.TargetPath = $env:QUASAR_TARGET; \
+        $s.WorkingDirectory = $env:QUASAR_WORKDIR; \
+        $s.IconLocation = ($env:QUASAR_TARGET + ',0'); \
+        $s.Description = 'Quasar — Adaptive Windows 11 Resource Governor'; \
+        $s.Save()";
+    let exe = system32_exe(r"WindowsPowerShell\v1.0\powershell.exe");
+    let out = Command::new(&exe)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            SCRIPT,
+        ])
+        .env("QUASAR_LNK", lnk)
+        .env("QUASAR_TARGET", target)
+        .env("QUASAR_WORKDIR", work_dir)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Failed launching powershell.exe: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(format!("Shortcut creation failed ({}): {stderr}", out.status))
+    }
 }
 
 fn register_uninstall_entry(dir: &Path, exe: &Path, uninstaller: &Path, size_kb: u64) -> Result<(), String> {
@@ -222,7 +240,7 @@ fn perform_uninstall(mut on_step: impl FnMut(&str)) -> Result<String, String> {
     // Schedule clean removal of C:\Program Files\Quasar after uninstall.exe exits
     let dir_s = dir.to_string_lossy().replace('"', "");
     let cleanup = format!("ping 127.0.0.1 -n 3 >NUL & rmdir /S /Q \"{dir_s}\"");
-    let _ = Command::new("cmd.exe")
+    let _ = Command::new(system32_exe("cmd.exe"))
         .args(["/C", &cleanup])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();

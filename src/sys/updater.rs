@@ -7,7 +7,6 @@
 //! failure, updates Add/Remove Programs metadata when installed, and relaunches seamlessly.
 
 use std::ffi::c_void;
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -33,7 +32,6 @@ const GITHUB_LATEST_URL: &str = "https://api.github.com/repos/gbayerv26/quasar/r
 const MAX_JSON_BYTES: usize = 1024 * 1024;
 const MAX_EXE_BYTES: usize = 64 * 1024 * 1024;
 const MIN_EXE_BYTES: usize = 2 * 1024 * 1024;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseUpdateInfo {
@@ -486,8 +484,9 @@ pub fn download_verify_and_apply_update(
     // Keep Windows Add/Remove Programs DisplayVersion in sync when installed in Program Files.
     let cur_lower = cur_exe.to_string_lossy().to_ascii_lowercase();
     if cur_lower.contains(r"\program files\quasar\") {
-        let _ = Command::new("reg.exe")
-            .args([
+        let _ = super::run_system(
+            "reg.exe",
+            &[
                 "add",
                 r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Quasar",
                 "/v",
@@ -497,9 +496,8 @@ pub fn download_verify_and_apply_update(
                 "/d",
                 &info.version,
                 "/f",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
+            ],
+        );
     }
 
     // Launch the newly updated executable seamlessly (preserving tray-minimized state).

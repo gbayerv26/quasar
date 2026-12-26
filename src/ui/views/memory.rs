@@ -454,6 +454,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                     let g_tone = match g {
                         TrimGuard::Cold => Tone::Ok,
                         TrimGuard::Warm => Tone::Warn,
+                        TrimGuard::Game => Tone::Accent,
                         TrimGuard::Protected | TrimGuard::Foreground => Tone::Info,
                         _ => Tone::Neutral,
                     };

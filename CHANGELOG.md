@@ -2,6 +2,24 @@
 
 All notable changes to **Quasar** are documented here.
 
+## [3.2.0] — Multi-Signal Game Governance, Single-Instance Wakeup & iOS Liquid Glass Overhaul
+
+### Multi-Signal Game Detection & Game Optimization (`src/sys/game_detect.rs`, `src/governor/`)
+- **6-Signal Ring-3 Game Detector:** Automatically classifies games per `(pid, create_time)` without hardcoding game titles by combining Windows `HKCU\System\GameConfigStore\Children`, library/engine paths, sibling SDK/engine files (Unity, Unreal, Godot, SteamAPI, EOS, DirectStorage), launcher parent-tree inheritance (Steam, Epic, GOG, Xbox, EA, Ubisoft, Battle.net, Riot), loaded 3D graphics DLLs (`d3d11`/`d3d12`/`vulkan-1`/`dxgi`), and exclusive/borderless fullscreen detection — with sticky game tagging, child-process tree propagation, and a 120s alt-tab grace window.
+- **SmartTrim Game, Alt-Tab & Active-I/O Immunity (`src/governor/smart_trim.rs`):** Permanently exempts detected games and their child trees from automatic and manual `smartTrimCold` sweeps, adds a 60s recent-focus grace period and `≥ 512 KB/s` active disk-I/O guard so loading screens and shader compilers are never trimmed, shields voice apps during Gaming, and raises Stage-2 working-set pressure thresholds to `≥ 88%`.
+- **ProBalance Reversible Game Boost & Gaming Energy Profile (`src/governor/probalance.rs`, `src/governor/energy.rs`, `src/governor/autopilot.rs`):** Exempts games across alt-tabs, promotes active games reversibly (`EcoQoS` off, `AboveNormal` CPU priority, `High` I/O, `M5` memory priority, `P-Core`/`CCD0` soft CPU sets), tightens background hog restraint during Gaming, prioritizes the `Gaming` energy profile ahead of `Idle` (1-tick entry / 5-tick calm exit) so gamepad sessions never drop to low power, and suppresses background tray ICMP probes during gameplay.
+- **Live Gaming Status UI:** Displays an active `Gaming · <Game>` badge on the Command Deck, `GAME` tags in Processes, and `Game` trim-guard chips in Memory.
+
+### Single-Instance Enforcement & Window Wakeup (`src/sys/single_instance.rs`)
+- **One Active Quasar Per Session:** Enforces a single `quasar.exe` process via a session-local Win32 mutex (`Local\QuasarGovernorSingleInstanceMutex`) and auto-reset wake event (`Local\QuasarGovernorWakeEvent`). Re-launching Quasar interactively restores and focuses the running window (including from the System Tray) instead of spawning a duplicate process, while silent `--minimized` launches exit quietly and `--updated-from=` / `--replace` handoffs transition cleanly during auto-updates and UAC elevation.
+
+### Apple iOS Liquid Glass & Layout Consistency Overhaul (`src/gpu/singularity.rs`, `src/ui/`)
+- **4-Pass Progressive Kawase Optical Glass:** Upgraded `IOS_GLASS_WGSL` with 4-pass progressive Kawase blur, perceptual sRGB vibrancy and adaptive luminance veil, spherical meniscus edge refraction with subtle lip-only chromatic dispersion, achromatic Fresnel specular highlights, outer-only drop shadows, and FXC-safe `pow` guards.
+- **Unified Design Tokens & Symmetrical Layout:** Standardized corner radii (`R_STAGE`, `R_CARD`, `R_WELL`, `R_CONTROL`, `R_BUTTON`, `R_INNER`, `R_TAG`, `R_PILL`) and control heights (`H_BTN`, `H_BTN_SM`, `H_STAGE_INNER`, `H_STAGE_BAR`) across the Command Deck orbital pods, titlebar, Lucent Dock, and all Pro Mode views.
+
+### Security Hardening
+- **Absolute System32 Resolution & Env-Safe Shortcut Creation (`src/bin/quasar_setup.rs`, `src/sys/updater.rs`):** Switched remaining `reg.exe`, `taskkill.exe`, `powershell.exe`, and `cmd.exe` calls to explicit `%SystemRoot%\System32` paths and passed shortcut paths to PowerShell via environment variables instead of string interpolation.
+
 ## [3.1.0] — Automatic GitHub Self-Updater & Responsive CPU Micro-Die Layout
 
 ### Automatic GitHub Self-Updater (`src/sys/updater.rs`)

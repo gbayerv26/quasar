@@ -19,7 +19,10 @@ use crate::ui::format::{
     short_cpu_name, short_gpu_name, workload_label,
 };
 use crate::ui::icons::{icon, paint_icon, Icon};
-use crate::ui::theme::{load_tone, with_alpha, QuasarTheme, SurfaceMaterial, Tone};
+use crate::ui::theme::{
+    load_tone, with_alpha, QuasarTheme, SurfaceMaterial, Tone, H_BTN_SM, H_STAGE_INNER, R_CARD,
+    R_PILL, R_STAGE, R_WELL,
+};
 use crate::ui::widgets::{
     badge, btn_ghost, btn_glass_pill, btn_sm, card_header, empty_state, glass_card, help_tip,
     hud_card, hud_card_stage, meter_colored, mini_sparkline, radial_ring, stacked_bar,
@@ -84,13 +87,13 @@ fn show_singularity_stage(
 ) {
     let (stage_rect, _) = ui.allocate_exact_size(size, Sense::hover());
 
-    // Rounded dark stage frame backdrop
+    // Rounded dark stage frame backdrop (matches WGSL stage corner radius)
     ui.painter().rect(
         stage_rect,
-        CornerRadius::same(18),
+        CornerRadius::same(R_STAGE),
         Color32::from_rgb(5, 6, 10),
         Stroke::new(1.0, theme.border),
-        StrokeKind::Outside,
+        StrokeKind::Inside,
     );
 
     // 1) Native wgpu Gargantua × 5D Bulk canvas (clipped inside stage_rect)
@@ -124,7 +127,7 @@ fn show_singularity_stage(
             .fixed_pos(Pos2::new(tip_x, tip_y))
             .interactable(false)
             .show(ui.ctx(), |ui| {
-                hud_card(ui, theme, 11, Margin::symmetric(10, 6), |ui| {
+                hud_card(ui, theme, R_WELL, Margin::symmetric(10, 6), |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&hp.name).size(11.5).strong().color(theme.fg));
                         let st_tone = match hp.status {
@@ -164,7 +167,8 @@ fn show_singularity_stage(
     let compact_top = stage_rect.width() < 860.0;
     if compact_top && is_pro {
         // Pro Mode already displays Vitality + CPU/RAM/GPU in the TitleBar; keep stage HUD clean
-        let vit_r = hud_card_stage(&mut top_ui, theme, 20, Margin::symmetric(8, 4), |ui| {
+        let vit_r = hud_card_stage(&mut top_ui, theme, R_PILL, Margin::symmetric(8, 3), |ui| {
+            ui.set_min_height(H_STAGE_INNER);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let vit = app.snap.vitality_score;
@@ -175,7 +179,7 @@ fn show_singularity_stage(
                 } else {
                     theme.danger
                 };
-                radial_ring(ui, theme, 26.0, vit as f32, 2.5, vit_col, &format!("{vit}"));
+                radial_ring(ui, theme, 24.0, vit as f32, 2.5, vit_col, &format!("{vit}"));
                 ui.label(
                     RichText::new(intent_label(&app.snap.active_intent_mode))
                         .size(11.0)
@@ -184,9 +188,9 @@ fn show_singularity_stage(
                 );
             });
         });
-        stage_lenses.push((vit_r.response.rect, 20));
+        stage_lenses.push((vit_r.response.rect, R_PILL));
     } else {
-        let vit_r = hud_card_stage(&mut top_ui, theme, 24, Margin::symmetric(10, 6), |ui| {
+        let vit_r = hud_card_stage(&mut top_ui, theme, R_PILL, Margin::symmetric(10, 6), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let vit = app.snap.vitality_score;
@@ -236,7 +240,7 @@ fn show_singularity_stage(
                 });
             });
         });
-        stage_lenses.push((vit_r.response.rect, 24));
+        stage_lenses.push((vit_r.response.rect, R_PILL));
     }
 
     // Top-Right Stage Mode + Camera + Legend
@@ -245,36 +249,17 @@ fn show_singularity_stage(
     top_ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
 
-        // ? Legend Button
-        let leg_r = ui.add(
-            egui::Button::new(
-                RichText::new("? Legend")
-                    .size(11.5)
-                    .strong()
-                    .color(if app.legend_open {
-                        theme.accent_text
-                    } else {
-                        theme.fg
-                    }),
-            )
-            .fill(if app.legend_open {
-                theme.accent_soft_strong
-            } else {
-                theme.hud_pill_bg
-            })
-            .stroke(Stroke::new(
-                1.0,
-                if app.legend_open {
-                    theme.accent
-                } else {
-                    with_alpha(theme.accent_rgb, 0.42)
-                },
-            ))
-            .corner_radius(CornerRadius::same(20))
-            .min_size(Vec2::new(0.0, 30.0)),
+        // ? Legend Pill (exact same 30px height, capsule arc & GPU glass pass as Mode/Camera pills)
+        let leg_card = hud_card_stage(ui, theme, R_PILL, Margin::symmetric(4, 3), |ui| {
+            stage_pill_btn(ui, theme, "? Legend", app.legend_open)
+        });
+        let leg_r = leg_card.inner;
+        legend_trigger_rect = leg_card.response.rect;
+        legend_anchor = Pos2::new(
+            (leg_card.response.rect.right() - 336.0).max(10.0),
+            leg_card.response.rect.bottom() + 6.0,
         );
-        legend_trigger_rect = leg_r.rect;
-        legend_anchor = Pos2::new((leg_r.rect.right() - 336.0).max(10.0), leg_r.rect.bottom() + 6.0);
+        stage_lenses.push((leg_card.response.rect, R_PILL));
         if leg_r.clicked() {
             app.legend_open = !app.legend_open;
             if app.legend_open {
@@ -285,7 +270,7 @@ fn show_singularity_stage(
         }
 
         // Camera / Auto-Orbit / Reset / Pause Pill (inside RTL parent -> list right-to-left so it displays LTR cleanly!)
-        let cam_r = hud_card_stage(ui, theme, 20, Margin::symmetric(6, 3), |ui| {
+        let cam_r = hud_card_stage(ui, theme, R_PILL, Margin::symmetric(5, 3), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 let paused = app.singularity.paused;
@@ -332,10 +317,10 @@ fn show_singularity_stage(
                 }
             });
         });
-        stage_lenses.push((cam_r.response.rect, 20));
+        stage_lenses.push((cam_r.response.rect, R_PILL));
 
         // Mode Radio Pill: Singularity × 5D | Gargantua | 5D Bulk (inside RTL parent -> reversed order displays LTR!)
-        let mode_r = hud_card_stage(ui, theme, 20, Margin::symmetric(5, 3), |ui| {
+        let mode_r = hud_card_stage(ui, theme, R_PILL, Margin::symmetric(4, 3), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let labels = if compact_top {
@@ -358,7 +343,7 @@ fn show_singularity_stage(
                 }
             });
         });
-        stage_lenses.push((mode_r.response.rect, 20));
+        stage_lenses.push((mode_r.response.rect, R_PILL));
     });
 
     // Collapsible Legend Popover
@@ -424,8 +409,8 @@ fn show_singularity_stage(
 
     // 6) Bottom HUD Row: Hardware Signature | Top Load Orbiters | Foreground App & Workload Status
     let bot_rect = Rect::from_min_max(
-        Pos2::new(stage_rect.left() + pad, stage_rect.bottom() - 44.0),
-        Pos2::new(stage_rect.right() - pad, stage_rect.bottom() - 10.0),
+        Pos2::new(stage_rect.left() + pad, stage_rect.bottom() - 42.0),
+        Pos2::new(stage_rect.right() - pad, stage_rect.bottom() - 12.0),
     );
     show_bottom_hud_row(app, ui, theme, bot_rect, &mut stage_lenses);
 
@@ -441,10 +426,14 @@ fn show_orbital_wings(
     lenses: &mut Vec<(Rect, u8)>,
 ) {
     let pod_w = (stage.width() * 0.178).clamp(206.0, 236.0);
+    let pod_inner_w = pod_w - 22.0;
+    let pod_inner_h: f32 = 86.0;
+    let pod_outer_h = pod_inner_h + 22.0;
+    let pod_gap: f32 = 10.0;
     let safe_top = stage.top() + 72.0;
     let safe_bot = stage.bottom() - 56.0;
     let avail_h = (safe_bot - safe_top).max(260.0);
-    let wing_h = 336.0f32.min(avail_h);
+    let wing_h = (pod_outer_h * 3.0 + pod_gap * 2.0).min(avail_h);
     let mid_y = (safe_top + (avail_h - wing_h) * 0.5).max(safe_top);
 
     // Slice last 45 history points for sparklines
@@ -486,20 +475,26 @@ fn show_orbital_wings(
         Tone::Warn => theme.warn,
         _ => theme.accent,
     };
-    let comp_card = hud_card_stage(&mut left_ui, theme, 18, Margin::same(11), |ui| {
-        ui.set_width(pod_w - 24.0);
-        ui.horizontal(|ui| {
-            icon(ui, Icon::Cpu, 13.0, theme.accent_text);
-            ui.label(RichText::new("Compute").size(11.0).strong().color(theme.fg_muted));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    RichText::new(fmt_mhz(avg_mhz))
-                        .size(10.5)
-                        .monospace()
-                        .color(theme.accent_text),
-                );
-            });
-        });
+    let comp_card = hud_card_stage(&mut left_ui, theme, R_CARD, Margin::same(11), |ui| {
+        ui.set_width(pod_inner_w);
+        ui.set_min_height(pod_inner_h);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.allocate_ui_with_layout(
+            Vec2::new(pod_inner_w, H_BTN_SM),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                icon(ui, Icon::Cpu, 13.0, theme.accent_text);
+                ui.label(RichText::new("Compute").size(11.0).strong().color(theme.fg_muted));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(fmt_mhz(avg_mhz))
+                            .size(10.5)
+                            .monospace()
+                            .color(theme.accent_text),
+                    );
+                });
+            },
+        );
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(fmt_pct(app.snap.total_cpu_pct, 1))
@@ -526,7 +521,7 @@ fn show_orbital_wings(
         });
         mini_sparkline(ui, &cpu_sp, Some(100.0), cpu_col, 24.0);
     });
-    lenses.push((comp_card.response.rect, 18));
+    lenses.push((comp_card.response.rect, R_CARD));
     if comp_card
         .response
         .interact(Sense::click())
@@ -537,30 +532,36 @@ fn show_orbital_wings(
     }
 
     // Pod 2: Memory
-    let mem_card = hud_card_stage(&mut left_ui, theme, 18, Margin::same(11), |ui| {
-        ui.set_width(pod_w - 24.0);
-        ui.horizontal(|ui| {
-            icon(ui, Icon::Memory, 13.0, theme.violet);
-            ui.label(RichText::new("Memory").size(11.0).strong().color(theme.fg_muted));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let busy = app.is_busy("pod_relieve");
-                if ui
-                    .add_enabled_ui(!busy, |ui| {
-                        btn_glass_pill(
-                            ui,
-                            theme,
-                            Some(Icon::Sparkle),
-                            if busy { "…" } else { "Relieve" },
-                            Tone::Accent,
-                        )
-                    })
-                    .inner
-                    .clicked()
-                {
-                    app.run_memory_reclaim("pod_relieve", "smartTrimCold");
-                }
-            });
-        });
+    let mem_card = hud_card_stage(&mut left_ui, theme, R_CARD, Margin::same(11), |ui| {
+        ui.set_width(pod_inner_w);
+        ui.set_min_height(pod_inner_h);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.allocate_ui_with_layout(
+            Vec2::new(pod_inner_w, H_BTN_SM),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                icon(ui, Icon::Memory, 13.0, theme.violet);
+                ui.label(RichText::new("Memory").size(11.0).strong().color(theme.fg_muted));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let busy = app.is_busy("pod_relieve");
+                    if ui
+                        .add_enabled_ui(!busy, |ui| {
+                            btn_glass_pill(
+                                ui,
+                                theme,
+                                Some(Icon::Sparkle),
+                                if busy { "…" } else { "Relieve" },
+                                Tone::Accent,
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        app.run_memory_reclaim("pod_relieve", "smartTrimCold");
+                    }
+                });
+            },
+        );
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(format!("{}%", app.snap.memory.load_pct))
@@ -586,35 +587,43 @@ fn show_orbital_wings(
         } else {
             (0.0, 0.0)
         };
+        ui.add_space(9.0);
         stacked_bar(ui, theme, &[(act_f, theme.violet), (st_f, theme.info)], 6.0);
+        ui.add_space(9.0);
     });
-    lenses.push((mem_card.response.rect, 18));
+    lenses.push((mem_card.response.rect, R_CARD));
 
     // Pod 3: GPU & Thermals
-    let gpu_card = hud_card_stage(&mut left_ui, theme, 18, Margin::same(11), |ui| {
-        ui.set_width(pod_w - 24.0);
+    let gpu_card = hud_card_stage(&mut left_ui, theme, R_CARD, Margin::same(11), |ui| {
+        ui.set_width(pod_inner_w);
+        ui.set_min_height(pod_inner_h);
+        ui.spacing_mut().item_spacing.y = 4.0;
         let g = &app.snap.gpu;
         let gname = short_gpu_name(&g.name);
-        ui.horizontal(|ui| {
-            icon(ui, Icon::Gpu, 13.0, theme.gpu_pink);
-            ui.label(
-                RichText::new(if gname.is_empty() { "GPU" } else { gname.as_str() })
-                    .size(11.0)
-                    .strong()
-                    .color(theme.fg_muted),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(t) = g.temp_c {
-                    ui.label(
-                        RichText::new(format!("{t}°C"))
-                            .size(10.5)
-                            .monospace()
-                            .strong()
-                            .color(theme.temp_color(Some(t), 68, 82)),
-                    );
-                }
-            });
-        });
+        ui.allocate_ui_with_layout(
+            Vec2::new(pod_inner_w, H_BTN_SM),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                icon(ui, Icon::Gpu, 13.0, theme.gpu_pink);
+                ui.label(
+                    RichText::new(if gname.is_empty() { "GPU" } else { gname.as_str() })
+                        .size(11.0)
+                        .strong()
+                        .color(theme.fg_muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(t) = g.temp_c {
+                        ui.label(
+                            RichText::new(format!("{t}°C"))
+                                .size(10.5)
+                                .monospace()
+                                .strong()
+                                .color(theme.temp_color(Some(t), 68, 82)),
+                        );
+                    }
+                });
+            },
+        );
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(
@@ -637,7 +646,7 @@ fn show_orbital_wings(
         });
         mini_sparkline(ui, &gpu_sp, Some(100.0), theme.gpu_pink, 24.0);
     });
-    lenses.push((gpu_card.response.rect, 18));
+    lenses.push((gpu_card.response.rect, R_CARD));
 
     // RIGHT WING: NVMe Storage · Network · Governor Pulse
     let right_rect = Rect::from_min_size(
@@ -652,38 +661,44 @@ fn show_orbital_wings(
     right_ui.spacing_mut().item_spacing.y = 10.0;
 
     // Pod 4: NVMe Storage
-    let st_card = hud_card_stage(&mut right_ui, theme, 18, Margin::same(11), |ui| {
-        ui.set_width(pod_w - 24.0);
+    let st_card = hud_card_stage(&mut right_ui, theme, R_CARD, Margin::same(11), |ui| {
+        ui.set_width(pod_inner_w);
+        ui.set_min_height(pod_inner_h);
+        ui.spacing_mut().item_spacing.y = 4.0;
         let st = app.snap.storage.clone();
         let is_hdd = st.primary_media_type == "HDD";
-        ui.horizontal(|ui| {
-            icon(ui, Icon::Storage, 13.0, theme.ok);
-            ui.label(RichText::new("NVMe Storage").size(11.0).strong().color(theme.fg_muted));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let busy = app.is_busy("pod_retrim");
-                if ui
-                    .add_enabled_ui(!busy, |ui| {
-                        btn_glass_pill(
-                            ui,
-                            theme,
-                            None,
-                            if busy {
-                                "…"
-                            } else if is_hdd {
-                                "Optimize"
-                            } else {
-                                "ReTrim"
-                            },
-                            Tone::Ok,
-                        )
-                    })
-                    .inner
-                    .clicked()
-                {
-                    app.optimize_volume("pod_retrim", "C:");
-                }
-            });
-        });
+        ui.allocate_ui_with_layout(
+            Vec2::new(pod_inner_w, H_BTN_SM),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                icon(ui, Icon::Storage, 13.0, theme.ok);
+                ui.label(RichText::new("NVMe Storage").size(11.0).strong().color(theme.fg_muted));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let busy = app.is_busy("pod_retrim");
+                    if ui
+                        .add_enabled_ui(!busy, |ui| {
+                            btn_glass_pill(
+                                ui,
+                                theme,
+                                None,
+                                if busy {
+                                    "…"
+                                } else if is_hdd {
+                                    "Optimize"
+                                } else {
+                                    "ReTrim"
+                                },
+                                Tone::Ok,
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        app.optimize_volume("pod_retrim", "C:");
+                    }
+                });
+            },
+        );
         ui.horizontal(|ui| {
             let t_col = theme.temp_color(st.primary_temp_c, 52, 68);
             ui.label(
@@ -708,41 +723,47 @@ fn show_orbital_wings(
         });
         mini_sparkline(ui, &disk_sp, None, theme.ok, 24.0);
     });
-    lenses.push((st_card.response.rect, 18));
+    lenses.push((st_card.response.rect, R_CARD));
 
     // Pod 5: Network
-    let net_card = hud_card_stage(&mut right_ui, theme, 18, Margin::same(11), |ui| {
-        ui.set_width(pod_w - 24.0);
+    let net_card = hud_card_stage(&mut right_ui, theme, R_CARD, Margin::same(11), |ui| {
+        ui.set_width(pod_inner_w);
+        ui.set_min_height(pod_inner_h);
+        ui.spacing_mut().item_spacing.y = 4.0;
         let doh = app
             .nic_advanced
             .as_ref()
             .map(|n| n.doh_enabled || n.doh_ipv6_enabled)
             .unwrap_or(false);
-        ui.horizontal(|ui| {
-            icon(ui, Icon::Network, 13.0, theme.info);
-            ui.label(RichText::new("Network").size(11.0).strong().color(theme.fg_muted));
-            if doh {
-                badge(ui, theme, "DoH", Tone::Ok, false);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let busy = app.is_busy("dns_bench");
-                if ui
-                    .add_enabled_ui(!busy, |ui| {
-                        btn_glass_pill(
-                            ui,
-                            theme,
-                            Some(Icon::Sparkle),
-                            if busy { "…" } else { "Race" },
-                            Tone::Info,
-                        )
-                    })
-                    .inner
-                    .clicked()
-                {
-                    app.benchmark_dns();
+        ui.allocate_ui_with_layout(
+            Vec2::new(pod_inner_w, H_BTN_SM),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                icon(ui, Icon::Network, 13.0, theme.info);
+                ui.label(RichText::new("Network").size(11.0).strong().color(theme.fg_muted));
+                if doh {
+                    badge(ui, theme, "DoH", Tone::Ok, false);
                 }
-            });
-        });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let busy = app.is_busy("dns_bench");
+                    if ui
+                        .add_enabled_ui(!busy, |ui| {
+                            btn_glass_pill(
+                                ui,
+                                theme,
+                                Some(Icon::Sparkle),
+                                if busy { "…" } else { "Race" },
+                                Tone::Info,
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        app.benchmark_dns();
+                    }
+                });
+            },
+        );
         let net = &app.snap.network;
         let grade_col = net_grade_color(&net.bufferbloat_grade, theme);
         let algo = tcp_algo_label(app).unwrap_or_else(|| {
@@ -775,38 +796,44 @@ fn show_orbital_wings(
         });
         mini_sparkline(ui, &net_sp, None, theme.info, 24.0);
     });
-    lenses.push((net_card.response.rect, 18));
+    lenses.push((net_card.response.rect, R_CARD));
 
     // Pod 6: Governor Pulse
-    let pulse_card = hud_card_stage(&mut right_ui, theme, 18, Margin::same(11), |ui| {
-        ui.set_width(pod_w - 24.0);
-        ui.horizontal(|ui| {
-            icon(ui, Icon::Pulse, 13.0, theme.accent_text);
-            ui.label(
-                RichText::new("Governor Pulse")
-                    .size(11.0)
-                    .strong()
-                    .color(theme.fg_muted),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("Pro Details ↗")
-                                .size(10.5)
-                                .strong()
-                                .color(theme.accent_text),
+    let pulse_card = hud_card_stage(&mut right_ui, theme, R_CARD, Margin::same(11), |ui| {
+        ui.set_width(pod_inner_w);
+        ui.set_min_height(pod_inner_h);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.allocate_ui_with_layout(
+            Vec2::new(pod_inner_w, H_BTN_SM),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                icon(ui, Icon::Pulse, 13.0, theme.accent_text);
+                ui.label(
+                    RichText::new("Governor Pulse")
+                        .size(11.0)
+                        .strong()
+                        .color(theme.fg_muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Pro Details ↗")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(theme.accent_text),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE),
                         )
-                        .fill(Color32::TRANSPARENT)
-                        .stroke(Stroke::NONE),
-                    )
-                    .clicked()
-                {
-                    app.set_pro_mode(true);
-                    app.navigate(ViewId::Deck);
-                }
-            });
-        });
+                        .clicked()
+                    {
+                        app.set_pro_mode(true);
+                        app.navigate(ViewId::Deck);
+                    }
+                });
+            },
+        );
         if let Some(entry) = app.ledger.first().cloned() {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -841,7 +868,7 @@ fn show_orbital_wings(
             );
         }
     });
-    lenses.push((pulse_card.response.rect, 18));
+    lenses.push((pulse_card.response.rect, R_CARD));
 }
 
 fn show_bottom_hud_row(
@@ -883,7 +910,8 @@ fn show_bottom_hud_row(
     });
     let sig_str = sig_parts.join(" · ");
 
-    let sig_r = hud_card_stage(&mut bot_ui, theme, 20, Margin::symmetric(12, 5), |ui| {
+    let sig_r = hud_card_stage(&mut bot_ui, theme, R_PILL, Margin::symmetric(12, 3), |ui| {
+        ui.set_min_height(H_STAGE_INNER);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             icon(ui, Icon::Cpu, 13.0, theme.accent_text);
@@ -895,30 +923,48 @@ fn show_bottom_hud_row(
             );
         });
     });
-    lenses.push((sig_r.response.rect, 20));
+    lenses.push((sig_r.response.rect, R_PILL));
 
-    // Bottom-Right: Foreground Process + Live Workload Status
+    // Bottom-Right: Foreground Process + Live Workload Status (exact same 30px height & GPU glass)
     bot_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let wk_r = hud_card_stage(ui, theme, 20, Margin::symmetric(11, 5), |ui| {
-            ui.label(
-                RichText::new(format!("● {}", workload_label(&app.snap.detected_workload)))
-                    .size(11.0)
-                    .color(theme.ok),
-            );
+        let wk_r = hud_card_stage(ui, theme, R_PILL, Margin::symmetric(12, 3), |ui| {
+            ui.set_min_height(H_STAGE_INNER);
+            ui.horizontal(|ui| {
+                let is_gaming = app.snap.detected_workload == "Gaming";
+                let label = if is_gaming {
+                    match app.snap.active_game_name.as_deref() {
+                        Some(n) if !n.is_empty() => {
+                            let short: String = n
+                                .strip_suffix(".exe")
+                                .or_else(|| n.strip_suffix(".EXE"))
+                                .unwrap_or(n)
+                                .chars()
+                                .take(16)
+                                .collect();
+                            format!("● Gaming · {short}")
+                        }
+                        _ => "● Gaming".into(),
+                    }
+                } else {
+                    format!("● {}", workload_label(&app.snap.detected_workload))
+                };
+                ui.label(
+                    RichText::new(label)
+                        .size(11.0)
+                        .color(if is_gaming { theme.accent_text } else { theme.ok }),
+                );
+            });
         });
-        lenses.push((wk_r.response.rect, 20));
+        lenses.push((wk_r.response.rect, R_PILL));
         if app.snap.foreground_pid > 0 && !app.snap.foreground_name.is_empty() {
             let fg_pid = app.snap.foreground_pid;
             let fg_name = app.snap.foreground_name.clone();
-            let fg_btn = ui.add(
-                egui::Button::new(RichText::new(format!("{fg_name} ↗")).size(11.0).color(theme.fg))
-                    .fill(theme.hud_pill_bg)
-                    .stroke(Stroke::new(1.0, theme.hud_pill_border))
-                    .corner_radius(CornerRadius::same(20))
-                    .min_size(Vec2::new(0.0, 26.0)),
-            );
-            if fg_btn.clicked() {
+            let fg_card = hud_card_stage(ui, theme, R_PILL, Margin::symmetric(4, 3), |ui| {
+                stage_pill_btn(ui, theme, &format!("{fg_name} ↗"), false)
+            });
+            lenses.push((fg_card.response.rect, R_PILL));
+            if fg_card.inner.clicked() {
                 app.inspect_process(fg_pid);
             }
         }
@@ -945,10 +991,11 @@ fn show_bottom_hud_row(
             let mut clicked_top: Option<u32> = None;
             let top_area = Area::new(egui::Id::unique("top_load_center_pill"))
                 .order(Order::Middle)
-                .pivot(egui::Align2::CENTER_TOP)
-                .fixed_pos(Pos2::new(bot_rect.center().x, bot_rect.top() + 2.0))
+                .pivot(egui::Align2::CENTER_CENTER)
+                .fixed_pos(bot_rect.center())
                 .show(ui.ctx(), |ui| {
-                    hud_card_stage(ui, theme, 20, Margin::symmetric(10, 4), |ui| {
+                    hud_card_stage(ui, theme, R_PILL, Margin::symmetric(10, 3), |ui| {
+                        ui.set_min_height(H_STAGE_INNER);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             ui.label(
@@ -981,7 +1028,8 @@ fn show_bottom_hud_row(
                                     )
                                     .fill(Color32::TRANSPARENT)
                                     .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(14)),
+                                    .corner_radius(CornerRadius::same(R_PILL))
+                                    .min_size(Vec2::new(0.0, 22.0)),
                                 );
                                 if r.hovered() {
                                     hovered_top = Some(p.pid);
@@ -993,7 +1041,7 @@ fn show_bottom_hud_row(
                         });
                     });
                 });
-            lenses.push((top_area.response.rect, 20));
+            lenses.push((top_area.response.rect, R_PILL));
             app.singularity.highlighted_pid = hovered_top;
             if let Some(pid) = clicked_top {
                 app.inspect_process(pid);
@@ -1564,7 +1612,7 @@ fn stage_icon_label_btn(
             Stroke::NONE
         };
         ui.painter()
-            .rect(rect, CornerRadius::same(16), fill, stroke, StrokeKind::Inside);
+            .rect(rect, CornerRadius::same(R_PILL), fill, stroke, StrokeKind::Inside);
         let ic_fg = if active || resp.hovered() { fg } else { theme.fg_muted };
         if let Some(g) = galley {
             paint_icon(
@@ -1608,8 +1656,8 @@ fn stage_pill_btn(ui: &mut Ui, theme: &QuasarTheme, label: &str, active: bool) -
         } else {
             Stroke::NONE
         })
-        .corner_radius(CornerRadius::same(16))
-        .min_size(Vec2::new(24.0, 24.0)),
+        .corner_radius(CornerRadius::same(R_PILL))
+        .min_size(Vec2::new(24.0, H_STAGE_INNER)),
     )
 }
 

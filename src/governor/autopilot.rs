@@ -100,9 +100,9 @@ impl ArbiterEngine {
 
         let mut probalance = ProBalanceGovernor::new();
         let e_core_sets = resolve_cpu_set_preset(&topology, "eCores");
-        if !e_core_sets.is_empty() {
-            probalance.set_e_core_sets(e_core_sets);
-        }
+        let p_core_sets = resolve_cpu_set_preset(&topology, "pCores");
+        let ccd0_sets = resolve_cpu_set_preset(&topology, "ccd0");
+        probalance.set_topology_sets(e_core_sets, p_core_sets, ccd0_sets);
 
         let inner = EngineInner {
             config,
@@ -1845,6 +1845,7 @@ impl ArbiterEngine {
             .name("arbiter-governor".to_string())
             .spawn(move || {
                 let mut last_busy = false;
+                let mut last_gaming = false;
                 while engine.running.load(Ordering::Relaxed) {
                     let base_ms = engine
                         .inner
@@ -1853,10 +1854,14 @@ impl ArbiterEngine {
                         .config
                         .sample_interval_ms;
 
-                    // Adaptive backoff polling: fast when UI is visible or system is under load;
-                    // calm 2.5s cadence in tray/minimized when machine is idle (cuts background CPU).
+                    // Adaptive backoff polling: fast when UI is visible; calm 1.5s cadence during
+                    // tray Gaming (zero 500ms jitter spikes), 2.5s when idle in tray.
                     let ui_visible = engine.is_ui_active();
-                    let interval_ms = if ui_visible || last_busy {
+                    let interval_ms = if ui_visible {
+                        base_ms
+                    } else if last_gaming {
+                        base_ms.max(1500)
+                    } else if last_busy {
                         base_ms
                     } else {
                         base_ms.max(2500)
@@ -1878,6 +1883,8 @@ impl ArbiterEngine {
                     }
 
                     let tick = engine.run_single_tick();
+                    last_gaming = tick.snapshot.detected_workload == "Gaming"
+                        || tick.snapshot.active_game_pid.is_some();
                     last_busy = tick.snapshot.total_cpu_pct >= 45.0
                         || tick.snapshot.memory.load_pct >= 78
                         || tick.snapshot.processes.iter().any(|p| p.restrained_by_probalance);
@@ -1901,10 +1908,17 @@ impl ArbiterEngine {
 
     fn run_single_tick(&self) -> TickOutput {
         // Sample telemetry outside `self.inner` so slow OS probes (DXGI, SMART, ICMP, OpenProcess)
-        // never stall UI config edits or process actions.
+        // never stall UI config edits or process actions. Suppress background ICMP probes while
+        // Gaming in tray so online games never see unsolicited probe traffic.
         let (keep_awake, net_probe) = {
             let inner = self.inner.lock().expect("engine lock poisoned");
-            (inner.config.keep_awake, inner.config.network_probe_enabled)
+            let tray_gaming = !self.is_ui_active()
+                && (inner.latest_snapshot.detected_workload == "Gaming"
+                    || inner.latest_snapshot.active_game_pid.is_some());
+            (
+                inner.config.keep_awake,
+                inner.config.network_probe_enabled && !tray_gaming,
+            )
         };
         let mut snapshot = self
             .collector

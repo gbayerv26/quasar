@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="221" height="22" role="img" aria-label="PCIe MSI-X: Smart IRQ Steering">
+  <clipPath id="r"><rect width="221" height="22" rx="4" fill="#fff"/></clipPath>
+  <g clip-path="url(#r)">
+    <rect width="84" height="22" fill="#1e293b"/>
+    <rect x="84" width="137" height="22" fill="#0891b2"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Segoe UI,Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">
+    <text x="42.0" y="14.3" font-weight="600">PCIe MSI-X</text>
+    <text x="152.5" y="14.3" font-weight="700">Smart IRQ Steering</text>
+  </g>
+</svg>

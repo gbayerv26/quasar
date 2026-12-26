@@ -6,6 +6,7 @@
 pub mod types;
 pub use types::*;
 
+pub mod game_detect;
 pub mod gpu;
 pub mod interrupts;
 pub mod jobs;
@@ -15,6 +16,7 @@ pub mod power;
 pub mod privileges;
 pub mod process_ctl;
 pub mod safety;
+pub mod single_instance;
 pub mod startup;
 pub mod storage;
 pub mod telemetry;

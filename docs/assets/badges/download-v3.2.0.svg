@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="283" height="32" role="img" aria-label="DOWNLOAD: v3.2.0 Setup &amp; Portable">
+  <clipPath id="r"><rect width="283" height="32" rx="6" fill="#fff"/></clipPath>
+  <g clip-path="url(#r)">
+    <rect width="85" height="32" fill="#1e293b"/>
+    <rect x="85" width="198" height="32" fill="#0ea5e9"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Segoe UI,Verdana,Geneva,DejaVu Sans,sans-serif" font-size="12">
+    <text x="42.5" y="20.8" font-weight="600">DOWNLOAD</text>
+    <text x="184.0" y="20.8" font-weight="700">v3.2.0 Setup &amp; Portable</text>
+  </g>
+</svg>

@@ -11,7 +11,7 @@ use egui::{
 use crate::app::{QuasarApp, ToastKind, ViewId};
 use crate::ui::format::intent_label;
 use crate::ui::icons::{paint_icon, Icon};
-use crate::ui::theme::{with_alpha, QuasarTheme, Tone};
+use crate::ui::theme::{with_alpha, QuasarTheme, Tone, R_CONTROL, R_PILL};
 use crate::ui::widgets::{
     badge, btn_ghost, btn_glass_pill, eyebrow, glass_well, hud_card, icon_pill_btn, kbd_tag, meter,
     popover_card, toggle_switch,
@@ -175,7 +175,7 @@ fn show_pro_rail(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                         };
                         ui.painter().rect(
                             rect,
-                            CornerRadius::same(10),
+                            CornerRadius::same(R_CONTROL),
                             fill,
                             stroke,
                             egui::StrokeKind::Inside,
@@ -186,7 +186,7 @@ fn show_pro_rail(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                                 Pos2::new(rect.left() + 3.0, rect.top() + 8.0),
                                 Vec2::new(2.5, rect.height() - 16.0),
                             );
-                            ui.painter().rect_filled(bar, CornerRadius::same(2), theme.accent);
+                            ui.painter().rect_filled(bar, CornerRadius::same(R_PILL), theme.accent);
                         }
                         let fg = if active {
                             theme.accent_text
@@ -308,17 +308,17 @@ fn show_lucent_dock(app: &mut QuasarApp, ctx: &egui::Context, theme: &QuasarThem
         .order(Order::Foreground)
         .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -14.0))
         .show(ctx, |ui| {
-            hud_card(ui, theme, 26, Margin::symmetric(8, 5), |ui| {
+            hud_card(ui, theme, R_PILL, Margin::symmetric(6, 5), |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 
-                    if icon_pill_btn(ui, theme, Icon::Grid, "Command Deck", app.active_view == ViewId::Deck, false, 32.0, 20).clicked() {
+                    if icon_pill_btn(ui, theme, Icon::Grid, "Command Deck", app.active_view == ViewId::Deck, false, 32.0, R_PILL).clicked() {
                         app.navigate(ViewId::Deck);
                     }
-                    if icon_pill_btn(ui, theme, Icon::Cpu, "CPU Micro-Die", app.active_view == ViewId::Lab, false, 32.0, 20).clicked() {
+                    if icon_pill_btn(ui, theme, Icon::Cpu, "CPU Micro-Die", app.active_view == ViewId::Lab, false, 32.0, R_PILL).clicked() {
                         app.navigate(ViewId::Lab);
                     }
-                    let qt_btn = icon_pill_btn(ui, theme, Icon::Sliders, "Quick Tune", app.quick_tune_open, false, 32.0, 20);
+                    let qt_btn = icon_pill_btn(ui, theme, Icon::Sliders, "Quick Tune", app.quick_tune_open, false, 32.0, R_PILL);
                     qt_trigger_rect = qt_btn.rect;
                     if qt_btn.clicked() {
                         app.quick_tune_open = !app.quick_tune_open;
@@ -339,7 +339,7 @@ fn show_lucent_dock(app: &mut QuasarApp, ctx: &egui::Context, theme: &QuasarThem
                         Stroke::new(1.0, theme.border),
                     );
 
-                    if icon_pill_btn(ui, theme, Icon::PanelLeft, "Enable Pro Mode", false, true, 32.0, 20)
+                    if icon_pill_btn(ui, theme, Icon::PanelLeft, "Enable Pro Mode", false, true, 32.0, R_PILL)
                         .on_hover_text("Open full 10-view Pro Engineering Workbench (Ctrl+Shift+P)")
                         .clicked()
                     {
@@ -404,7 +404,7 @@ fn show_lucent_dock(app: &mut QuasarApp, ctx: &egui::Context, theme: &QuasarThem
                                         1.0,
                                         if active { theme.accent } else { theme.border },
                                     ))
-                                    .corner_radius(CornerRadius::same(10)),
+                                    .corner_radius(CornerRadius::same(R_CONTROL)),
                                 );
                                 if r.clicked() {
                                     app.set_intent_mode(id);

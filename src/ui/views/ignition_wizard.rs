@@ -8,7 +8,9 @@ use egui::{
 use crate::app::QuasarApp;
 use crate::sys::types::CalibrationAnswers;
 use crate::ui::format::{fmt_mb, intent_label};
-use crate::ui::theme::{parse_hex_rgb, QuasarTheme, SurfaceMaterial, Tone, ACCENT_PRESETS};
+use crate::ui::theme::{
+    parse_hex_rgb, QuasarTheme, SurfaceMaterial, Tone, ACCENT_PRESETS, R_PILL, R_WELL,
+};
 use crate::ui::widgets::{
     badge, btn_ghost, btn_primary, btn_sm, elevate_button, eyebrow, glass_card, glass_well,
     holographic_dial, notice, quasar_logo, toggle_switch,
@@ -92,7 +94,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                                 egui::Button::new(RichText::new(lbl).size(11.5).strong().color(fg))
                                     .fill(bg)
                                     .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(16)),
+                                    .corner_radius(CornerRadius::same(R_PILL)),
                             )
                             .clicked()
                         {
@@ -217,7 +219,7 @@ fn step1_persona(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                 let card = Frame::NONE
                     .fill(if active { theme.accent_soft } else { theme.surface_2 })
                     .stroke(Stroke::new(1.0, if active { theme.accent } else { theme.border }))
-                    .corner_radius(CornerRadius::same(12))
+                    .corner_radius(CornerRadius::same(R_WELL))
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_width(cw - 26.0);
@@ -282,7 +284,7 @@ fn step2_acoustics(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                 let r = Frame::NONE
                     .fill(if active { theme.accent_soft } else { theme.surface_2 })
                     .stroke(Stroke::new(1.0, if active { theme.accent } else { theme.border }))
-                    .corner_radius(CornerRadius::same(10))
+                    .corner_radius(CornerRadius::same(R_WELL))
                     .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -313,7 +315,7 @@ fn step2_acoustics(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                         )
                         .fill(if active { theme.accent_soft } else { theme.surface_2 })
                         .stroke(Stroke::new(1.0, if active { col } else { theme.border }))
-                        .corner_radius(CornerRadius::same(16)),
+                        .corner_radius(CornerRadius::same(R_PILL)),
                     );
                     if r.clicked() {
                         let mut next = app.config.clone();

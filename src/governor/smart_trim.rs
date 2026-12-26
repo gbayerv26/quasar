@@ -6,6 +6,8 @@ use crate::sys::process_ctl::set_memory_priority;
 use crate::sys::types::{ArbiterConfig, LedgerEntry, TelemetrySnapshot};
 
 const COOLDOWN_MS: u64 = 120_000;
+const RECENT_FOCUS_GRACE_MS: u64 = 60_000;
+const ACTIVE_IO_GUARD_KB_S: f64 = 512.0;
 const MAX_PI_CANDIDATES_PER_TICK: usize = 4;
 const MAX_MANUAL_COLD_TARGETS: usize = 12;
 
@@ -31,6 +33,7 @@ pub struct SmartTrimCandidate {
 
 pub struct SmartTrimGovernor {
     last_trimmed_ms: HashMap<u32, u64>,
+    last_foreground_ms: HashMap<u32, u64>,
     mem_fit: HashMap<u32, MemoryFitState>,
     /// TMO-inspired integral memory pressure accumulator (0..=20).
     pressure_integral: f64,
@@ -48,6 +51,7 @@ impl SmartTrimGovernor {
     pub fn new() -> Self {
         Self {
             last_trimmed_ms: HashMap::new(),
+            last_foreground_ms: HashMap::new(),
             mem_fit: HashMap::new(),
             pressure_integral: 0.0,
             refault_backoff: 0.0,
@@ -58,7 +62,12 @@ impl SmartTrimGovernor {
     pub fn observe(&mut self, snapshot: &TelemetrySnapshot, config: &ArbiterConfig) {
         let alive: HashSet<u32> = snapshot.processes.iter().map(|p| p.pid).collect();
         self.last_trimmed_ms.retain(|pid, _| alive.contains(pid));
+        self.last_foreground_ms.retain(|pid, _| alive.contains(pid));
         self.mem_fit.retain(|pid, _| alive.contains(pid));
+        if snapshot.foreground_pid > 4 {
+            self.last_foreground_ms
+                .insert(snapshot.foreground_pid, snapshot.timestamp_ms);
+        }
 
         let mut recently_trimmed_refaulting = false;
         let refault_trip = (config.smart_trim_max_faults_per_sec * 2.0).max(8.0);
@@ -66,6 +75,9 @@ impl SmartTrimGovernor {
         for p in &snapshot.processes {
             if p.pid <= 4 {
                 continue;
+            }
+            if p.is_foreground {
+                self.last_foreground_ms.insert(p.pid, snapshot.timestamp_ms);
             }
             self.mem_fit
                 .entry(p.pid)
@@ -156,9 +168,14 @@ impl SmartTrimGovernor {
             return Vec::new();
         }
 
-        let stage2_trim = snapshot.memory.load_pct
-            >= config.smart_trim_pressure_pct.saturating_add(5)
-            || self.pressure_integral >= 10.0;
+        let gaming = snapshot.detected_workload == "Gaming" || snapshot.active_game_pid.is_some();
+        let stage2_trim = if gaming {
+            // Avoid kernel TLB-shootdown micro-stutters from forced WS dumps mid-game unless RAM is critical.
+            snapshot.memory.load_pct >= 88
+        } else {
+            snapshot.memory.load_pct >= config.smart_trim_pressure_pct.saturating_add(5)
+                || self.pressure_integral >= 10.0
+        };
 
         let mut candidates: Vec<SmartTrimCandidate> = snapshot
             .processes
@@ -168,10 +185,20 @@ impl SmartTrimGovernor {
                     .mem_fit
                     .get(&p.pid)
                     .is_none_or(|s| s.samples < 2 || s.fault_ema <= config.smart_trim_max_faults_per_sec);
+                let recently_focused = self.last_foreground_ms.get(&p.pid).is_some_and(|&ts| {
+                    snapshot.timestamp_ms.saturating_sub(ts) < RECENT_FOCUS_GRACE_MS
+                });
+                let active_io = (p.io_read_kb_s + p.io_write_kb_s) >= ACTIVE_IO_GUARD_KB_S;
+                let voice_during_game = gaming && is_voice_or_capture_app(&p.name);
                 let eligible = p.pid > 4
                     && !p.is_foreground
                     && p.pid != snapshot.foreground_pid
                     && !p.is_protected
+                    && !p.is_game
+                    && snapshot.active_game_pid != Some(p.pid)
+                    && !recently_focused
+                    && !active_io
+                    && !voice_during_game
                     && !excluded_pids.contains(&p.pid)
                     && p.working_set_mb >= config.smart_trim_min_working_set_mb
                     && p.page_faults_per_sec <= config.smart_trim_max_faults_per_sec
@@ -315,6 +342,9 @@ pub fn manual_reclaim(
                         && !p.is_foreground
                         && p.pid != snapshot.foreground_pid
                         && !p.is_protected
+                        && !p.is_game
+                        && snapshot.active_game_pid != Some(p.pid)
+                        && (p.io_read_kb_s + p.io_write_kb_s) < ACTIVE_IO_GUARD_KB_S
                         && !excluded_pids.contains(&p.pid)
                         && p.working_set_mb >= config.smart_trim_min_working_set_mb
                         && p.page_faults_per_sec <= config.smart_trim_max_faults_per_sec
@@ -422,6 +452,21 @@ pub fn manual_reclaim(
     }
 }
 
+fn is_voice_or_capture_app(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "discord.exe"
+            | "discordptb.exe"
+            | "discordcanary.exe"
+            | "teams.exe"
+            | "ms-teams.exe"
+            | "zoom.exe"
+            | "obs64.exe"
+            | "obs32.exe"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,6 +499,7 @@ mod tests {
             memory_priority: 5,
             is_foreground: is_fg,
             is_protected: false,
+            is_game: false,
             restrained_by_probalance: false,
             cpu_cap_pct: None,
             matched_rule_id: None,
@@ -612,5 +658,40 @@ mod tests {
         assert!(st
             .select_candidates(&make_five_cold(28_000, 88), &cfg, &excluded)
             .is_empty());
+    }
+
+    #[test]
+    fn games_recent_focus_and_active_io_are_never_auto_trimmed() {
+        let mut st = SmartTrimGovernor::new();
+        let cfg = default_config();
+        let excluded = HashSet::new();
+
+        // Tick 1: PID 200 ("VictoryBody.exe", is_game) and PID 210 ("alt_tabbed.exe") was foreground.
+        let mut game = make_proc(200, "VictoryBody.exe", 4200.0, 0.0, 0.1, false);
+        game.is_game = true;
+        let fg_app = make_proc(210, "alt_tabbed.exe", 900.0, 0.0, 0.0, true);
+        let mut loading = make_proc(220, "loader.exe", 800.0, 0.0, 0.5, false);
+        loading.io_read_kb_s = 12_000.0;
+        let bloat = make_proc(230, "cold_bloat.exe", 600.0, 0.0, 0.0, false);
+
+        let mut snap1 = make_snapshot(100_000, 86, vec![game.clone(), fg_app.clone(), loading.clone(), bloat.clone()]);
+        snap1.foreground_pid = 210;
+        snap1.detected_workload = "Gaming".into();
+        snap1.active_game_pid = Some(200);
+        st.observe(&snap1, &cfg);
+
+        // Tick 2 (15s later): user switched away from PID 210 to PID 10.
+        // Game (PID 200), recently-focused PID 210 (<60s), and active-IO PID 220 must ALL be skipped;
+        // only cold_bloat (PID 230) is eligible, and Stage-2 WS dump is withheld below 88% during Gaming.
+        let mut fg_app_bg = fg_app;
+        fg_app_bg.is_foreground = false;
+        let mut snap2 = make_snapshot(115_000, 86, vec![game, fg_app_bg, loading, bloat]);
+        snap2.foreground_pid = 10;
+        snap2.detected_workload = "Gaming".into();
+        snap2.active_game_pid = Some(200);
+        let cands = st.select_candidates(&snap2, &cfg, &excluded);
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].pid, 230);
+        assert!(!cands[0].stage2_trim);
     }
 }

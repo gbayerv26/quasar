@@ -14,6 +14,7 @@ use crate::sys::power::list_power_plans;
 use crate::sys::privileges::{
     get_autostart, get_elevated_autostart, relaunch_elevated, set_autostart, set_elevated_autostart,
 };
+use crate::sys::single_instance::SingleInstanceGuard;
 use crate::sys::types::*;
 use crate::sys::updater::{
     check_latest_release, cleanup_previous_update_backup, download_verify_and_apply_update,
@@ -411,6 +412,7 @@ pub struct QuasarApp {
     startup_trimmed: bool,
     startup_instant: std::time::Instant,
     _tray: SystemTray,
+    single_instance: Option<SingleInstanceGuard>,
 
     // Core telemetry & system state
     pub topology: HardwareTopology,
@@ -468,7 +470,11 @@ pub struct QuasarApp {
 }
 
 impl QuasarApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, start_hidden: bool) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        start_hidden: bool,
+        single_instance: Option<SingleInstanceGuard>,
+    ) -> Self {
         let engine = Arc::new(ArbiterEngine::new());
         let (tx, rx) = mpsc::channel::<AppMsg>();
 
@@ -508,6 +514,16 @@ impl QuasarApp {
             tray_ctx.request_repaint();
         });
 
+        // Listen for second-instance launch wake signals to restore & focus this window
+        if let Some(ref guard) = single_instance {
+            let wake_tx = tx.clone();
+            let wake_ctx = cc.egui_ctx.clone();
+            guard.start_wake_listener(move || {
+                let _ = wake_tx.send(AppMsg::Tray(TrayAction::Open));
+                wake_ctx.request_repaint();
+            });
+        }
+
         // Start background adaptive governor & telemetry engine loop
         let eng_tx = tx.clone();
         let eng_ctx = cc.egui_ctx.clone();
@@ -543,6 +559,7 @@ impl QuasarApp {
             startup_trimmed: false,
             startup_instant: std::time::Instant::now(),
             _tray: tray,
+            single_instance,
             topology,
             snap,
             config,
@@ -791,6 +808,7 @@ impl QuasarApp {
     pub fn request_elevation(&mut self) {
         match relaunch_elevated() {
             Ok(()) => {
+                self.single_instance.take();
                 self.engine.request_explicit_quit();
                 self.engine.shutdown();
                 self.ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -832,6 +850,17 @@ impl QuasarApp {
         self.ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         self.ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         self.ctx.send_viewport_cmd(ViewportCommand::Focus);
+        #[cfg(windows)]
+        if self.hwnd != 0 {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
+            // SAFETY: valid top-level HWND owned by this window.
+            unsafe {
+                let h = HWND(self.hwnd as *mut core::ffi::c_void);
+                let _ = ShowWindow(h, SW_RESTORE);
+                let _ = SetForegroundWindow(h);
+            }
+        }
         apply_backdrop_to_hwnd(self.hwnd, self.is_dark(), &self.config.surface_material);
         // Re-check GitHub releases when opening from tray if >1 hour has passed since last check.
         let stale = self
@@ -843,6 +872,7 @@ impl QuasarApp {
     }
 
     pub fn quit_completely(&mut self) {
+        self.single_instance.take();
         self.engine.request_explicit_quit();
         self.engine.shutdown();
         self.ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -1721,6 +1751,7 @@ impl eframe::App for QuasarApp {
     }
 
     fn on_exit(&mut self) {
+        self.single_instance.take();
         self.engine.shutdown();
     }
 }

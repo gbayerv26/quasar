@@ -118,6 +118,7 @@ pub fn intent_label(mode: &str) -> &'static str {
 
 pub fn workload_label(workload: &str) -> &'static str {
     match workload {
+        "Gaming" => "Gaming",
         "Interactive" => "Interactive",
         "HeavyCompute" => "Heavy Compute",
         "Idle" => "Idle",
@@ -191,6 +192,7 @@ pub fn short_gpu_name(raw: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrimGuard {
     Protected,
+    Game,
     Foreground,
     Excluded,
     Warm,
@@ -202,6 +204,7 @@ impl TrimGuard {
     pub fn label(self) -> &'static str {
         match self {
             Self::Protected => "Protected",
+            Self::Game => "Game",
             Self::Foreground => "Foreground",
             Self::Excluded => "Excluded",
             Self::Warm => "Warm",
@@ -215,6 +218,9 @@ pub fn smart_trim_guard(p: &ProcessEntry, cfg: &ArbiterConfig) -> TrimGuard {
     if p.is_protected || p.pid <= 4 {
         return TrimGuard::Protected;
     }
+    if p.is_game {
+        return TrimGuard::Game;
+    }
     if p.is_foreground {
         return TrimGuard::Foreground;
     }
@@ -227,7 +233,10 @@ pub fn smart_trim_guard(p: &ProcessEntry, cfg: &ArbiterConfig) -> TrimGuard {
             return TrimGuard::Excluded;
         }
     }
-    if p.cpu_pct >= 2.0 || p.page_faults_per_sec > cfg.smart_trim_max_faults_per_sec {
+    if p.cpu_pct >= 2.0
+        || p.page_faults_per_sec > cfg.smart_trim_max_faults_per_sec
+        || (p.io_read_kb_s + p.io_write_kb_s) >= 512.0
+    {
         return TrimGuard::Warm;
     }
     if p.working_set_mb < cfg.smart_trim_min_working_set_mb {

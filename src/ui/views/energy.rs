@@ -4,7 +4,7 @@ use egui::{Align, CornerRadius, Layout, Margin, RichText, Sense, Stroke, Ui};
 
 use crate::app::{QuasarApp, ViewId};
 use crate::ui::format::{fmt_duration, intent_label, workload_label};
-use crate::ui::theme::{QuasarTheme, Tone};
+use crate::ui::theme::{QuasarTheme, Tone, R_WELL};
 use crate::ui::widgets::{
     badge, btn_sm, card_header, eyebrow, glass_card, glass_well, help_tip, legend_popover_button,
     page_header, segmented, setting_row, toggle_switch,
@@ -158,7 +158,7 @@ pub fn show(app: &mut QuasarApp, ui: &mut Ui, theme: &QuasarTheme) {
                 let card = egui::Frame::NONE
                     .fill(if active { theme.accent_soft } else { theme.surface_2 })
                     .stroke(Stroke::new(1.0, if active { theme.accent } else { theme.border }))
-                    .corner_radius(CornerRadius::same(12))
+                    .corner_radius(CornerRadius::same(R_WELL))
                     .inner_margin(Margin::same(12))
                     .show(&mut cols[i], |ui| {
                         ui.horizontal(|ui| {
